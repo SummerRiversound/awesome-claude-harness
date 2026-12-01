@@ -16,9 +16,12 @@ makes those commands share the cores instead.
    background with `&`, or one that already calls `heavy-run` in part), the call is sent back
    with the command to use instead.
 2. `heavy-run` takes tokens from one pool shared by every session (cores minus one). A whole
-   suite or build takes 3, a run narrowed to a file or test name takes 1. When the pool is empty
-   the run waits; whole suites and builds go in arrival order, and small runs cannot cut in front
-   of one that is waiting.
+   suite, build or hook-running push takes 3; a run narrowed to a file or test name, a commit
+   (its hooks lint staged files) and a formatter or linter on named files take 1. Two tokens are
+   kept for those small runs, so a quick check never waits behind a queue of whole suites. When
+   the pool is empty the run waits; whole suites and builds go in arrival order, and small runs
+   cannot take the shared tokens a waiting one needs. A run gives up after 30 minutes, naming who
+   held the tokens.
 3. The run gets as many worker processes as tokens: it sets the caps vitest, pytest-xdist,
    cargo, make and gradle read, adds `--maxWorkers` or `--workers` for jest and Playwright, and
    sets `HEAVY_WORKERS` for anything else.

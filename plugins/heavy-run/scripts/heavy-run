@@ -9,9 +9,10 @@
   heavy-run --size <command>           print the size heavy-run would give the command
 
 Every session on this computer draws from one pool of HEAVY_TOKENS tokens (default: cores - 1).
-A whole suite, build, e2e run or hook-running commit takes HEAVY_BIG tokens (default 3); a run
-narrowed to files or a name filter (-t, -k, -g, a test file path, file::test) or a lone
-tsc/pyright/mypy takes 1. An explicit worker count (-n 4, --workers 4, -j 4) takes that many.
+A whole suite, build, e2e run or hook-running push takes HEAVY_BIG tokens (default 3); a run
+narrowed to files or a name filter (-t, -k, -g, a test file path, file::test), a lone
+tsc/pyright/mypy, a commit (its hooks lint staged files) and prettier, eslint, ruff or markdownlint
+on named files take 1. An explicit worker count (-n 4, --workers 4, -j 4) takes that many.
 Playwright always counts as big. HEAVY_SIZE=small|big overrides the guess.
 
 The run gets as many worker processes as tokens through HEAVY_WORKERS and the caps vitest,
@@ -19,10 +20,12 @@ pytest-xdist (-n auto), cargo, Rust tests, make and gradle read; jest and playwr
 environment cap, so in argv form heavy-run appends --maxWorkers or --workers itself. When the run
 ends its whole process group is stopped, including anything it started in the background.
 
-Big runs queue in arrival order and the first one collects tokens one by one, keeping what it
-has. Small runs go ahead only while they leave enough free tokens for that first big run. A new
-run also waits while free memory is under HEAVY_MEM_MIN percent (default 15) and someone else
-holds tokens. A run that waits HEAVY_WAIT_MAX seconds (default 2700) gives up with exit 75.
+HEAVY_SMALL_LANE tokens (default 2) are kept for 1-token runs: big runs hold at most the rest,
+and a small run takes a lane token whenever one is free. Big runs queue in arrival order and the
+first one collects tokens one by one, keeping what it has; with the lane full, a small run takes
+a shared token only while it leaves enough for that first big run. A new run also waits while
+free memory is under HEAVY_MEM_MIN percent (default 15) and someone else holds tokens. A run that
+waits HEAVY_WAIT_MAX seconds (default 1800) gives up with exit 75.
 
 HEAVY_SERVICE_PATTERN (a regex, unset by default) marks runs that use one shared service stack
 (fixed container names or ports); those also wait for a single machine-wide service lock.
@@ -48,8 +51,10 @@ def cpu_count():
 DIR = os.path.expanduser(os.environ.get("HEAVY_DIR", "~/.cache/heavy-run"))
 CORES = cpu_count()
 TOKENS = max(1, env_int("HEAVY_TOKENS", max(1, CORES - 1)))
-BIG = max(1, min(TOKENS, env_int("HEAVY_BIG", 3)))
-WAIT_MAX = env_int("HEAVY_WAIT_MAX", 2700)
+LANE = max(0, min(TOKENS - 1, env_int("HEAVY_SMALL_LANE", 2)))
+SHARED = TOKENS - LANE  # tokens 0..SHARED-1 are for any run, the rest only for 1-token runs
+BIG = max(1, min(SHARED, env_int("HEAVY_BIG", 3)))
+WAIT_MAX = env_int("HEAVY_WAIT_MAX", 1800)
 MEM_MIN = env_int("HEAVY_MEM_MIN", 15)
 SERVICES = os.environ.get("HEAVY_SERVICE_PATTERN", "")
 POLL = 2
@@ -57,7 +62,10 @@ QUEUE = f"{DIR}/queue"
 SVC = f"{DIR}/services.lock"
 HEAVY_PROC = re.compile(r"vitest|tinypool|jest-worker|playwright|pytest|pyright|\btsc\b|rustc|cargo|semgrep|trivy")
 TOOL = re.compile(r"\b(?:vitest|jest|pytest|playwright|mocha|pyright|tsc|mypy|cargo|gradlew?|mvnw?|make|docker|"
-                  r"npm|pnpm|yarn|bun|git|pre-commit|vite|eslint|go|turbo|nx|tox|nox|unittest|dotnet|deno)\b")
+                  r"npm|pnpm|yarn|bun|git|pre-commit|vite|eslint|go|turbo|nx|tox|nox|unittest|dotnet|deno|"
+                  r"prettier|ruff|markdownlint(?:-cli2?)?)\b")
+COMMIT = re.compile(r"\bgit(?:\s+-[Cc]\s+\S+|\s+-\S+)*\s+commit\b")
+LINTER = re.compile(r"\b(?:prettier|eslint|ruff(?:\s+(?:check|format))?|markdownlint(?:-cli2?)?)(?=\s|$)(.*)")
 RUNNER = re.compile(r"\b(?:vitest|jest|pytest|mocha|go test|(?:npm|pnpm|yarn|bun)(?: run)? (?:test|t)(?::\S+)?)\b")
 # Option values that name a file but do not narrow the run (config files, excluded paths).
 NOT_FILTER = re.compile(r"\s(?:-c|--config|--ignore|--ignore-glob|--deselect|--exclude|-p|--rootdir|--confcutdir|"
@@ -82,12 +90,18 @@ def need_of(label):
     segs = [NOT_FILTER.sub(" ", re.sub(r"\d?>>?&?\s*\S+", "", x)) for x in re.split(r"&&|\|\||;|\|", label)]
     explicit = [int(n) for x in segs for m in [TAKES_WORKERS.search(x)] if m for n in WORKERS.findall(x[m.end():])]
     if explicit:
-        return max(1, min(TOKENS, max(explicit)))
+        return max(1, min(SHARED, max(explicit)))
     segs = [x for x in segs if TOOL.search(x)]
 
     def small(seg):
         if re.search(r"\bplaywright\b|[:\s]e2e\b", seg):
             return False  # spreads over its own workers whatever the filter
+        if COMMIT.search(seg):
+            return True  # its hooks lint staged files; a push stays big (its hooks run whole checks)
+        lint = LINTER.search(seg)
+        if lint:  # small only when every path is a named file: not `.`, a directory or a glob
+            paths = [a for a in lint.group(1).split() if not a.startswith("-") and not a.isdigit()]
+            return bool(paths) and all(re.fullmatch(r"[^*?{}]*[^/]\.[A-Za-z0-9]+", a.strip("'\"")) for a in paths)
         if RUNNER.search(seg):
             return bool(FILTER.search(seg))
         return bool(SINGLE.search(seg)) and not re.search(r"\b(?:npm|pnpm|yarn|bun)\b", seg)
@@ -228,10 +242,11 @@ def acquire_tokens(need, label):
                 reason = "earlier big runs"
             else:
                 allowed, reason = True, "free tokens"
-                if q:  # leave the first big run the tokens it still needs
+                lane_free = any(is_free(tok(i)) for i in range(SHARED, TOKENS))
+                if q and not lane_free:  # leave the first big run the shared tokens it still needs
                     h = holder(q[0]) or {}
                     missing = h.get("tokens", BIG) - held_by(h.get("pid"))
-                    free = sum(1 for i in range(TOKENS) if is_free(tok(i)))
+                    free = sum(1 for i in range(SHARED) if is_free(tok(i)))
                     allowed = free - missing >= 1
                     reason = "tokens a waiting big run needs"
             if allowed and not mine:
@@ -241,7 +256,7 @@ def acquire_tokens(need, label):
                     allowed, reason = False, f"free memory ({m}% < {MEM_MIN}%)"
             if allowed:
                 reason = "free tokens"
-                for i in (range(TOKENS) if need > 1 else reversed(range(TOKENS))):
+                for i in (range(SHARED) if need > 1 else reversed(range(TOKENS))):  # small runs try the lane first
                     if len(mine) >= need:
                         break
                     if i not in mine:
@@ -254,7 +269,10 @@ def acquire_tokens(need, label):
                         print(f"[heavy-run] got {need} token(s) after {int(time.time() - start)}s", file=sys.stderr, flush=True)
                     return mine
             if time.time() - start > WAIT_MAX:
-                print(f"[heavy-run] gave up after {WAIT_MAX}s waiting for {reason}", file=sys.stderr)
+                print(f"[heavy-run] gave up after {WAIT_MAX}s waiting for {reason}. Held by:", file=sys.stderr)
+                print("\n".join(holder_lines()) or "  (no holders)", file=sys.stderr)
+                print("[heavy-run] narrow the run (a file, -t or -k name) so it needs 1 token, or retry later; "
+                      "do not split it into pieces", file=sys.stderr)
                 sys.exit(75)
             if time.time() - last >= 60:
                 print(f"[heavy-run] needs {need} token(s), waiting for {reason}:", file=sys.stderr)
@@ -280,13 +298,13 @@ def status(as_json=False):
     if as_json:
         print(json.dumps({
             "cores": CORES, "tokens": TOKENS, "tokens_in_use": used, "tokens_free": TOKENS - used,
-            "big": BIG, "small": 1, "wait_max": WAIT_MAX, "mem_min": MEM_MIN, "load": list(load), "mem_free": m,
+            "big": BIG, "small": 1, "small_lane": LANE, "wait_max": WAIT_MAX, "mem_min": MEM_MIN, "load": list(load), "mem_free": m,
             "holders": [{"tokens": h.get("tokens", h["held"]), "held": h["held"], "cmd": h.get("cmd"),
                          "cwd": h.get("cwd"), "since": h.get("since")} for h in hs],
             "waiting": [{"tokens": h.get("tokens"), "cmd": h.get("cmd"), "since": h.get("since")} for h in waiting],
             "services": services}))
         return
-    print(f"cores {CORES}, tokens {TOKENS} (narrow run 1, whole suite or build {BIG}), "
+    print(f"cores {CORES}, tokens {TOKENS} (narrow run 1, whole suite or build {BIG}, {LANE} kept for narrow runs), "
           f"wait limit {WAIT_MAX}s, memory floor {MEM_MIN}%")
     print(f"load {' '.join(f'{x:.1f}' for x in load)}, memory free {'?' if m is None else f'{m}%'}, "
           f"tokens in use {used} of {TOKENS}")
