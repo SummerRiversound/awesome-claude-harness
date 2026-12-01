@@ -5,8 +5,10 @@ description: Check or tune how Claude sessions on this computer share CPU for te
 
 # heavy-run
 
-The plugin's hook sends every heavy command through `heavy-run`. It tells you the wrapper's
-full path when it denies a call; below it is written as `heavy-run`.
+The plugin's hook rewrites every heavy Bash or Monitor command to run through `heavy-run` and
+notes it in the call's context; below the wrapper's full path is written as `heavy-run`. It denies
+a call only when wrapping would change what runs (a trailing `&`, or a command that already calls
+`heavy-run` in part), and then names the command to use.
 
 ## How the sharing works
 
@@ -22,8 +24,9 @@ moment would both start and overload the machine. Live free memory is checked as
 
 ## Running a long suite
 
-Run a whole suite, e2e run or build with `run_in_background: true` and the timeout the hook's
-message gives (7200000 ms, Claude Code's maximum); you are woken when it ends. A foreground call
+Run a whole suite, e2e run or build with `run_in_background: true`; the hook raises the Bash
+timeout to 7200000 ms (Claude Code's maximum) and keeps your `run_in_background`, and you are
+woken when it ends. A foreground call
 is fine for a narrowed run. When the run ends or the call is stopped, everything it started is
 stopped too, including a server you started inside it with `&`.
 

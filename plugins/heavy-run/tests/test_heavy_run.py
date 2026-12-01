@@ -1,5 +1,5 @@
 """Run: python3 -m unittest discover -s plugins/heavy-run/tests"""
-import json, os, subprocess, sys, tempfile, threading, time, unittest
+import json, os, shlex, subprocess, sys, tempfile, threading, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUARD = os.path.join(ROOT, "hooks", "guard.py")
@@ -8,17 +8,29 @@ RUN = os.path.join(ROOT, "scripts", "heavy-run")
 BASE = {k: v for k, v in os.environ.items() if not k.startswith("HEAVY_")}
 
 
-def decide(cmd, cwd="/tmp", env=None):
-    """The hook's decision (deny, ask, allow) or None; fails the test if the hook logged an error."""
+def hook_output(cmd, cwd="/tmp", env=None, **call):
+    """The hook's JSON answer ({} when silent); fails the test if the hook logged an error."""
+    call.setdefault("tool_input", {"command": cmd})
     with tempfile.TemporaryDirectory() as home:
-        out = subprocess.run([sys.executable, "-I", GUARD], input=json.dumps({"tool_input": {"command": cmd}, "cwd": cwd}),
+        out = subprocess.run([sys.executable, "-I", GUARD], input=json.dumps(dict(call, cwd=cwd)),
                              capture_output=True, text=True, env=dict(BASE, HOME=home, **(env or {}))).stdout
         assert not os.path.exists(os.path.join(home, ".cache", "heavy-run", "guard-errors.log")), cmd
-    return json.loads(out)["hookSpecificOutput"]["permissionDecision"] if out.strip() else None
+    return json.loads(out)["hookSpecificOutput"] if out.strip() else {}
+
+
+def decide(cmd, cwd="/tmp", env=None):
+    """The hook's decision (deny, ask, allow) or None."""
+    return hook_output(cmd, cwd, env).get("permissionDecision")
 
 
 def guard(cmd, cwd="/tmp", env=None):
-    return decide(cmd, cwd, env) == "deny"
+    """Whether the hook stops the command as written: it rewrites it through heavy-run or denies it."""
+    out = hook_output(cmd, cwd, env)
+    return "updatedInput" in out or out.get("permissionDecision") == "deny"
+
+
+def rewritten(cmd, cwd="/tmp", env=None):
+    return hook_output(cmd, cwd, env).get("updatedInput", {}).get("command")
 
 
 def make_hook(path, body="#!/bin/sh\n"):
@@ -28,7 +40,7 @@ def make_hook(path, body="#!/bin/sh\n"):
 
 
 class GuardTest(unittest.TestCase):
-    def test_denies_heavy_commands_in_any_disguise(self):
+    def test_catches_heavy_commands_in_any_disguise(self):
         for cmd in ["npx vitest run", "timeout 600 npx vitest run", "uv run python -m pytest tests",
                     ".venv/bin/pytest", "node_modules/.bin/vitest run", "uv run --frozen pytest tests/unit -q",
                     "pre-commit run --all-files", "heavy-run --status && uv run pytest tests/",
@@ -147,6 +159,74 @@ class GuardTest(unittest.TestCase):
             self.assertEqual(decide(f"{RUN} -- rm -rf ~", env=env), "deny")  # the full path the deny message gives
             make_hook(hook, "#!/bin/sh\necho '{\"continue\": false, \"stopReason\": \"no\"}'\n")
             self.assertEqual(decide("heavy-run -- ls", env=env), "deny")
+
+
+Q = shlex.quote(RUN)
+
+
+class RewriteTest(unittest.TestCase):
+    def test_a_plain_command_runs_through_the_wrapper_with_the_longest_timeout(self):
+        out = hook_output("npx vitest run")
+        self.assertEqual(out["updatedInput"], {"command": f"{Q} -- npx vitest run", "timeout": 7200000})
+        self.assertNotIn("permissionDecision", out)  # the user's permission rules still decide
+        self.assertIn("heavy-run", out["additionalContext"])
+
+    def test_other_fields_are_kept_and_a_longer_timeout_is_not_lowered(self):
+        call = {"command": "npm test", "timeout": 30000, "run_in_background": True, "description": "tests"}
+        self.assertEqual(hook_output("", tool_input=call)["updatedInput"],
+                         dict(call, command=f"{Q} -- npm test", timeout=7200000))
+        call = dict(call, timeout=9000000, run_in_background=False)
+        self.assertEqual(hook_output("", tool_input=call)["updatedInput"], dict(call, command=f"{Q} -- npm test"))
+
+    def test_a_leading_cd_stays_outside_the_wrapper(self):
+        self.assertEqual(rewritten("cd web && npm test"), f"cd web && {Q} -- npm test")
+        self.assertEqual(rewritten("cd ~/a && cd b && npm ci && npm test"), f"cd ~/a && cd b && {Q} 'npm ci && npm test'")
+
+    def test_a_compound_command_becomes_one_shell_string(self):
+        self.assertEqual(rewritten("npm ci && npm test"), f"{Q} 'npm ci && npm test'")
+        self.assertEqual(rewritten("FOO=1 npm test"), f"{Q} 'FOO=1 npm test'")
+        self.assertEqual(rewritten("npx tsc --noEmit 2>&1 | tail -5"), f"{Q} 'npx tsc --noEmit 2>&1 | tail -5'")
+
+    def test_a_script_file_is_wrapped_whole(self):
+        with tempfile.TemporaryDirectory() as d:
+            make_hook(os.path.join(d, "full.sh"), "#!/bin/bash\nuv run pytest tests\n")
+            self.assertEqual(rewritten("bash full.sh /wt", d), f"{Q} -- bash full.sh /wt")
+            self.assertEqual(rewritten("./full.sh", d), f"{Q} -- ./full.sh")
+
+    def test_quotes_survive_the_rewrite(self):
+        with tempfile.TemporaryDirectory() as d:
+            make_hook(os.path.join(d, "pytest"), '#!/bin/sh\nfor a in "$@"; do echo "[$a]"; done\n')
+            env = dict(BASE, PATH=f"{d}:{os.environ['PATH']}", HEAVY_DIR=d, HEAVY_TOKENS="3", HEAVY_MEM_MIN="0", X="ex")
+            for cmd in ["pytest -k 'a b' tests", "pytest -k \"it's $X\" && echo 'q'\\''uote' \"$X\"",
+                        "pytest -k 'x' > /dev/stderr; echo \"`echo hi`\" # done"]:
+                with self.subTest(cmd=cmd):
+                    new = rewritten(cmd, d)
+                    self.assertTrue(new and new.startswith(Q), new)
+                    want = subprocess.run(["bash", "-c", cmd], cwd=d, env=env, capture_output=True, text=True)
+                    got = subprocess.run(["bash", "-c", new], cwd=d, env=env, capture_output=True, text=True)
+                    self.assertEqual((got.stdout, got.returncode), (want.stdout, want.returncode))
+
+    def test_wrapped_and_light_commands_get_no_answer(self):
+        for cmd in ["heavy-run -- npx vitest run", f"cd web && {Q} -- npm test", f"{Q} 'npm ci && npm test'",
+                    "git status", "npx vitest --watch"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(hook_output(cmd), {})
+
+    def test_falls_back_to_deny_when_the_rewrite_would_change_what_runs(self):
+        for cmd in ["npm test &", "npm test & sleep 1", "heavy-run -- ls && npm test", "gh pr checks && npm test"]:
+            with self.subTest(cmd=cmd):
+                out = hook_output(cmd)
+                self.assertEqual(out.get("permissionDecision"), "deny")
+                self.assertNotIn("updatedInput", out)
+        self.assertIsNotNone(rewritten("npm test > log 2>&1 && cat log &> /dev/null"))
+
+    def test_a_monitor_command_is_wrapped_without_a_bash_timeout(self):
+        call = {"command": "npm test", "description": "tests"}
+        out = hook_output("", tool_name="Monitor", tool_input=call)
+        self.assertEqual(out["updatedInput"], dict(call, command=f"{Q} -- npm test"))
+        # A Bash-only matcher also sees Monitor commands, but Claude Code then ignores updatedInput.
+        with open(os.path.join(ROOT, "hooks", "hooks.json")) as f:
+            self.assertIn("Monitor", json.load(f)["hooks"]["PreToolUse"][0]["matcher"].split("|"))
 
 
 def size(label, **env):

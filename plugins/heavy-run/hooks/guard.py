@@ -1,10 +1,13 @@
-"""PreToolUse(Bash): tests, type checks, builds and hook-running commits must go through heavy-run.
+"""PreToolUse(Bash, Monitor): tests, type checks, builds and hook-running commits must go through heavy-run.
 
 Splits the command into segments the way the shell does (quotes, # comments and heredoc bodies
 are not commands), strips env assignments, wrappers such as timeout or nice and shell keywords,
-looks inside bash -c / sh -c / eval strings, and denies a segment that starts a heavy tool. A
-segment that is itself a heavy-run call is allowed. A guard error never blocks: it is logged to
-~/.cache/heavy-run/guard-errors.log and the call goes through.
+and looks inside bash -c / sh -c / eval strings and shell scripts. When a segment starts a heavy
+tool, the call's command is rewritten to run through heavy-run (updatedInput with no decision, so
+the user's permission rules still apply to the rewritten command); where the rewrite would change
+what runs, the call is denied with the command to use instead. A segment that is itself a heavy-run
+call is allowed. A guard error never blocks: it is logged to ~/.cache/heavy-run/guard-errors.log and
+the call goes through.
 """
 import json, os, re, shlex, sys, time, traceback
 
@@ -54,6 +57,9 @@ TAKES_VALUE = {"env": {"-u", "-C", "-S"}, "sudo": {"-u", "-g", "-C"}, "nice": {"
                "timeout": {"-s", "-k", "--signal", "--kill-after"}, "gtimeout": {"-s", "-k", "--signal", "--kill-after"}}
 SHELLS = {"bash", "sh", "zsh", "dash"}
 ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+# Words a shell runs itself: `heavy-run -- <word>` would look for a program by that name.
+BUILTINS = {"cd", "export", "source", ".", "exec", "command", "time", "eval", "set", "ulimit", "umask", "builtin"}
+MAX_TIMEOUT = 7200000  # Claude Code's Bash maximum; a lower BASH_MAX_TIMEOUT_MS caps it, it is not rejected
 
 
 def heavy_run_path():
@@ -275,6 +281,37 @@ def check(cmd, cwd, depth=0):
     return None, inner
 
 
+def rewrite(cmd):
+    """The command run through heavy-run, or None when wrapping it would change what runs."""
+    bare = re.sub(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", "", strip_heredocs(cmd))
+    if re.search(r"heavy-run(?=\s|$)", cmd):
+        return None  # a wrapper inside the wrapper could wait for tokens its own run holds
+    if re.search(r"(?<![&<>|])&(?![&>])", bare):
+        return None  # `cmd &` would be stopped as soon as the wrapper returns
+    lead = re.match(r"(?:\s*cd\s+[^\s;&|()<>'\"`]+\s*&&)*\s*", cmd)  # keep `cd` outside: the session's cwd follows it
+    keep, rest = cmd[:lead.end()].lstrip(), cmd[lead.end():].strip()
+    if not rest or re.match(r"gh(?:\s|$)", rest):
+        return None  # heavy-run refuses to wrap gh
+    run = shlex.quote(heavy_run_path())
+    w = words_of(rest)
+    # argv form when the shell would split it exactly as shlex does: jest and Playwright then get a worker flag
+    if shlex.join(w) == rest and not ASSIGN.match(w[0]) and w[0] not in BUILTINS:
+        return f"{keep}{run} -- {rest}"
+    return f"{keep}{run} {shlex.quote(rest)}"
+
+
+def wrap(data, cmd, new):
+    tool_input = dict(data.get("tool_input") or {}, command=new)
+    if (data.get("tool_name") or "Bash") == "Bash":  # Monitor has no Bash timeout field
+        t = tool_input.get("timeout")
+        if not isinstance(t, (int, float)) or t < MAX_TIMEOUT:
+            tool_input["timeout"] = MAX_TIMEOUT
+    note = (f"heavy-run: this heavy command ran as `{new[:200]}`, so Claude sessions on this computer share CPU. "
+            "It may have waited for tokens before it started; its output and exit code are the command's own.")
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": tool_input,
+                                             "additionalContext": note}}))
+
+
 def deny(seg):
     run = shlex.quote(heavy_run_path())
     reason = (
@@ -337,7 +374,8 @@ def main():
         return
     seg, inner = check(cmd, data.get("cwd") or os.getcwd())
     if seg:
-        deny(seg)
+        new = rewrite(cmd)
+        wrap(data, cmd, new) if new else deny(seg)
         return
     hook = os.path.expanduser(os.environ.get("HEAVY_INNER_HOOK", ""))
     if inner and hook and os.path.isfile(hook):
