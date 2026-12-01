@@ -241,9 +241,15 @@ class SizeTest(unittest.TestCase):
                  "npx vitest run -t 'saves draft'", "pytest tests/test_x.py::test_y", "npx tsc --noEmit",
                  "npx vitest run src/a.test.tsx > /tmp/out 2>&1; tail -5 /tmp/out", "npm test -- src/a.test.ts",
                  "npm run test:unit -- -t foo", "pytest tests/test_a.py -n 1",
-                 "npx vitest run src/a.test.ts 2>&1 | tail -n 40", "go test ./pkg/x -run TestFoo"]
+                 "npx vitest run src/a.test.ts 2>&1 | tail -n 40", "go test ./pkg/x -run TestFoo",
+                 "git commit -m x", "git -C /wt commit -q -m 'fix push'",
+                 "npx prettier --check src/a.ts && npx eslint src/a.ts src/b.tsx",
+                 "npx eslint --max-warnings 0 src/a.ts", "ruff check app/x.py", "uv run ruff format app/x.py",
+                 "npx markdownlint-cli2 docs/a.md", "markdownlint README.md"]
         big = ["npx vitest run", "uv run pytest tests/", "npx vitest run src/pages src/components",
-               "npm run build", "npm run typecheck", "git commit -m x", "npx playwright test",
+               "npm run build", "npm run typecheck", "git push", "git commit -m x && git push",
+               "npx prettier --check .", "npx eslint .", "npx eslint src", "ruff check .", "npx eslint 'src/**/*.ts'",
+               "npx prettier --check src/a.ts && npx vitest run", "npx playwright test",
                "npx tsc --noEmit && npx vitest run", "npx playwright test e2e/a.spec.ts",
                "npx playwright test -c e2e/playwright.config.ts", "npx jest -c jest.config.js",
                "pytest tests --ignore tests/test_slow.py", "npx vitest run --config vite.config.ts",
@@ -261,7 +267,7 @@ class TokenTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.env = dict(BASE, HEAVY_DIR=self.dir, HEAVY_TOKENS="3", HEAVY_BIG="2", HEAVY_WAIT_MAX="30",
-                        HEAVY_MEM_MIN="0")
+                        HEAVY_MEM_MIN="0", HEAVY_SMALL_LANE="0")
 
     def go(self, label, out, **env):
         t0 = time.time()
@@ -299,6 +305,23 @@ class TokenTest(unittest.TestCase):
                                   sizes=["small", "big", "small"], HEAVY_BIG="3")
         self.assertEqual([o[1] for o in out], ["s1", "big", "s2"])
 
+    def test_a_small_run_takes_a_lane_token_while_a_big_run_waits(self):
+        # 4 tokens, lane 1: big runs share 3. One big run holds them, a second waits; a small run starts at once.
+        took, out = self.parallel(["sleep 2; echo big1", "sleep 2; echo big2", "echo small"], gap=0.4,
+                                  sizes=["big", "big", "small"], HEAVY_TOKENS="4", HEAVY_BIG="3", HEAVY_SMALL_LANE="1")
+        self.assertLess(next(o for o in out if o[1] == "small")[0], 1.0)
+        self.assertEqual([o[1] for o in out], ["small", "big1", "big2"])
+
+    def test_big_runs_leave_the_lane_to_small_runs(self):
+        # 4 tokens would fit two runs of 2, but 2 of them are the small runs' lane
+        took, out = self.parallel(["sleep 1.5; echo $HEAVY_WORKERS"] * 2, HEAVY_SIZE="big", HEAVY_TOKENS="4",
+                                  HEAVY_BIG="2", HEAVY_SMALL_LANE="2")
+        self.assertGreater(took, 3.0)
+        self.assertEqual([o[1] for o in out], ["2", "2"])
+        r = subprocess.run([RUN, "echo $HEAVY_WORKERS"], capture_output=True, text=True,
+                           env=dict(self.env, HEAVY_SIZE="big", HEAVY_TOKENS="4", HEAVY_BIG="3", HEAVY_SMALL_LANE="2"))
+        self.assertEqual(r.stdout.strip(), "2")  # a big run is capped to the tokens outside the lane
+
     def test_low_memory_waits_only_when_others_hold_tokens(self):
         alone = []
         self.go("true", alone, HEAVY_MEM_MIN="101")
@@ -313,9 +336,12 @@ class TokenTest(unittest.TestCase):
         t = threading.Thread(target=self.go, args=("sleep 4", out), kwargs={"HEAVY_SIZE": "big", "HEAVY_BIG": "3"})
         t.start()
         time.sleep(0.5)
-        r = subprocess.run([RUN, "true"], env=dict(self.env, HEAVY_WAIT_MAX="1"), capture_output=True)
+        r = subprocess.run([RUN, "true"], env=dict(self.env, HEAVY_WAIT_MAX="1"), capture_output=True, text=True)
         t.join()
         self.assertEqual(r.returncode, 75)
+        self.assertIn("sleep 4", r.stderr)  # who held the tokens
+        self.assertIn("narrow", r.stderr)
+        self.assertIn("retry", r.stderr)
 
     def test_tokens_stay_taken_when_the_wrapper_is_killed(self):
         p = subprocess.Popen([RUN, "sleep 3"], env=dict(self.env, HEAVY_SIZE="big", HEAVY_BIG="3"))
@@ -349,7 +375,7 @@ class StatusJsonTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.env = dict(BASE, HEAVY_DIR=self.dir, HEAVY_TOKENS="3", HEAVY_BIG="2", HEAVY_WAIT_MAX="30",
-                        HEAVY_MEM_MIN="0")
+                        HEAVY_MEM_MIN="0", HEAVY_SMALL_LANE="0")
 
     def status(self, *flags):
         return subprocess.run([RUN, "--status", *flags], capture_output=True, text=True, env=self.env).stdout
@@ -377,6 +403,11 @@ class StatusJsonTest(unittest.TestCase):
             self.assertEqual(d["tokens_in_use"], 2)
         finally:
             p.wait()
+
+    def test_defaults_wait_30_minutes_and_keep_a_small_run_lane(self):
+        env = {k: v for k, v in self.env.items() if k not in ("HEAVY_WAIT_MAX", "HEAVY_SMALL_LANE")}
+        d = json.loads(subprocess.run([RUN, "--status", "--json"], capture_output=True, text=True, env=env).stdout)
+        self.assertEqual((d["wait_max"], d["small_lane"], d["big"]), (1800, 2, 1))  # 3 tokens: 2 lane, 1 shared
 
     def test_plain_status_stays_text(self):
         out = self.status()

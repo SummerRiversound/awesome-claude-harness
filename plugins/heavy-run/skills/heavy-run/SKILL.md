@@ -13,11 +13,14 @@ a call only when wrapping would change what runs (a trailing `&`, or a command t
 ## How the sharing works
 
 The computer has one pool of tokens, cores minus one by default. A whole suite, build, e2e run or
-hook-running commit takes 3 tokens and gets 3 worker processes; a run narrowed to files or a name
-filter takes 1 token and 1 worker; an explicit `-n N` or `--workers N` takes N tokens (up to the whole
-pool). Playwright always counts as big. Big runs wait in arrival order, and the first one waiting
-keeps each token as it frees up, so a stream of small runs cannot starve it; a small run still
-starts when a token is left over beyond that. This is the same model
+hook-running push takes 3 tokens and gets 3 worker processes; a run narrowed to files or a name
+filter, a commit (its hooks lint staged files) and prettier, eslint, ruff or markdownlint on named
+files take 1 token and 1 worker; an explicit `-n N` or `--workers N` takes N tokens (up to the
+tokens outside the lane). Playwright always counts as big. `heavy-run --size <command>` prints which
+size a command gets. Two tokens (the small-run lane) are kept for 1-token runs, so a small run
+starts at once while a lane token is free, even with big runs queued. Big runs wait in arrival
+order, and the first one waiting keeps each shared token as it frees up; with the lane full, a
+small run takes a shared token only when one is left over beyond that. This is the same model
 Kubernetes requests, the GNU make jobserver and Bazel's local resources use: admission counts
 declared shares, not live CPU readings, because two sessions reading "6 cores idle" at the same
 moment would both start and overload the machine. Live free memory is checked as a second gate.
@@ -46,9 +49,10 @@ stopped too, including a server you started inside it with `&`.
 | Variable | Default | What it sets |
 |---|---|---|
 | `HEAVY_TOKENS` | cores minus 1 | Size of the shared pool |
-| `HEAVY_BIG` | 3 | Tokens and workers for a whole suite or build |
+| `HEAVY_BIG` | 3 | Tokens and workers for a whole suite or build (at most the tokens outside the lane) |
+| `HEAVY_SMALL_LANE` | 2 | Tokens only 1-token runs may take; big runs hold at most the rest |
 | `HEAVY_MEM_MIN` | 15 | A new run waits while free memory is under this percent and someone else is running |
-| `HEAVY_WAIT_MAX` | 2700 | Seconds a run waits in total (service lock and tokens) before giving up with exit code 75 |
+| `HEAVY_WAIT_MAX` | 1800 | Seconds a run waits in total (service lock and tokens) before giving up with exit code 75 |
 | `HEAVY_SERVICE_PATTERN` | unset | Regex for commands that use one shared service stack (fixed container names or ports); they run one at a time |
 | `HEAVY_INNER_HOOK` | unset | Path of another Bash hook that should also check each command inside `heavy-run`; its deny or ask is passed on, its allow is not |
 | `HEAVY_SIZE` | guessed | `small` or `big` for one run, when the guess is wrong |
