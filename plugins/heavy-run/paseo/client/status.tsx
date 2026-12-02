@@ -20,6 +20,8 @@ export function StatusScreen({ theme, layout }: PluginScreenProps) {
   const [tab, setTab] = useState('overview')
   const [range, setRange] = useState<Range>('15m')
   const [paused, setPaused] = useState(false)
+  // Kept here so the open node card survives refreshes and tab switches; undefined until someone picks one.
+  const [openNode, setOpenNode] = useState<string | null>()
   const q = useStatus()
   const readMetrics = useRpc(metricsRpc)
   const metrics = useQuery({ queryKey: ['heavy-run', 'metrics', range], queryFn: () => readMetrics({ range }), refetchInterval: paused ? false : 5_000, enabled: tab === 'overview' })
@@ -44,7 +46,8 @@ export function StatusScreen({ theme, layout }: PluginScreenProps) {
       ) : null}
       {tab !== 'overview' ? (() => { const Tab = TABS.find(x => x.id === tab)!.View; return <Tab c={c} t={t} compact={layout.compact} /> })()
         : q.data ? <Dashboard c={c} t={t} s={q.data} metrics={metrics.data} range={range} onRange={setRange}
-          paused={paused} onPause={() => setPaused(p => !p)} compact={layout.compact} act={act} say={msg => toast.show(msg)} />
+          paused={paused} onPause={() => setPaused(p => !p)} compact={layout.compact} act={act} say={msg => toast.show(msg)}
+          openNode={openNode} onOpenNode={setOpenNode} />
         : <Text style={{ color: c.foregroundMuted }}>{q.error ? t('error', { msg: (q.error as Error).message }) : t('loading')}</Text>}
     </ScrollView>
   )
