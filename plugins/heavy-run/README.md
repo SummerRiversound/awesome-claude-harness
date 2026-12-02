@@ -26,6 +26,11 @@ makes those commands share the cores instead.
    the pool is empty the run waits; whole suites and builds go in arrival order, and small runs
    cannot take the shared tokens a waiting one needs. A run gives up after 30 minutes, naming who
    held the tokens.
+   A shell script run as `bash <file>` holds no tokens when every heavy step in it calls its tool by
+   name (`npx`, `npm`, `vitest`, `pytest`, `uv`, `tsc`, `eslint` and the like): the script starts at
+   once, and each of those calls queues on its own, small or big, and may go to the node, while its
+   edits, commits and echoes never wait. A script that starts a heavy step by path or through a
+   variable (`.venv/bin/python -m pytest`), pushes, or runs another script waits as one big run.
 3. The run gets as many worker processes as tokens: it sets the caps vitest, pytest-xdist,
    cargo, make and gradle read, adds `--maxWorkers` or `--workers` for jest and Playwright, and
    sets `HEAVY_WORKERS` for anything else.
