@@ -1,0 +1,76 @@
+import type { Kind, LoggedRun, Span, StatusView } from './status'
+
+export type { Kind, Span }
+
+export function kindOf(cmd: string): Kind {
+  if (/\bgit\s+(?:-\S+\s+(?:\S+\s+)?)*(?:commit|push)\b/.test(cmd)) return 'git'
+  if (/type-?check|\btsc\b|pyright|mypy/.test(cmd)) return 'check'
+  if (/\blint\b|eslint|prettier|ruff|markdownlint/.test(cmd)) return 'lint'
+  if (/vitest|jest|pytest|playwright|mocha|\bnpm\s+(?:run\s+)?(?:test|t)\b/.test(cmd)) return 'test'
+  return 'other'
+}
+
+/** Rows of spans that do not overlap (waits included), earliest first, each span in the first row it fits. */
+export function packRows(spans: Span[]): Span[][] {
+  const rows: Span[][] = []
+  for (const s of [...spans].sort((a, b) => a.queued - b.queued)) {
+    const row = rows.find(r => r[r.length - 1].end <= s.queued)
+    if (row) row.push(s)
+    else rows.push([s])
+  }
+  return rows
+}
+
+/** "11:42:10" from heavy-run's lock files, as today's epoch ms (yesterday when it would be in the future). */
+export function sinceMs(since: string | null | undefined, now: number): number | null {
+  const m = since?.match(/^(\d\d):(\d\d):(\d\d)$/)
+  if (!m) return null
+  const d = new Date(now)
+  d.setHours(Number(m[1]), Number(m[2]), Number(m[3]), 0)
+  const t = d.getTime()
+  return t > now + 60_000 ? t - 86_400_000 : t
+}
+
+/** CPU demand as a share of the cores: 1 is every core busy, 2 is twice what the machine can run. */
+export function demand(load: number | null | undefined, cores: number | null | undefined): number | null {
+  return load == null || !cores ? null : load / cores
+}
+
+/** A lock file's entry as heavy-run --status --json prints it. */
+export interface Live { tokens?: number | null; held?: number | null; cmd?: string | null; cwd?: string | null; since?: string | null }
+
+/** Logged runs that ended inside the window, plus what runs and waits now, as timeline spans. */
+export function toSpans(
+  runs: LoggedRun[],
+  live: { holders: Live[]; waiting: Live[]; node: Live[]; host: string | null },
+  now: number,
+  windowMs = 15 * 60_000,
+): Span[] {
+  const out: Span[] = []
+  for (const r of runs) {
+    const queued = Date.parse(r.start)
+    const start = queued + r.waited * 1000
+    const end = start + r.ran * 1000
+    if (Number.isNaN(queued) || end < now - windowMs) continue
+    out.push({ queued, start, end, kind: kindOf(r.cmd), state: 'done', where: r.host, tokens: r.host === 'local' ? r.tokens : null, code: r.code, cmd: r.cmd, cwd: r.cwd, note: r.note })
+  }
+  const add = (h: Live, state: Span['state'], where: string) => {
+    const at = sinceMs(h.since, now) ?? now
+    const cmd = h.cmd ?? '?'
+    out.push({ queued: at, start: state === 'waiting' ? now : at, end: now, kind: kindOf(cmd), state, where, tokens: h.held ?? h.tokens ?? null, code: null, cmd, cwd: h.cwd ?? null, note: null })
+  }
+  live.holders.forEach(h => add(h, 'running', 'local'))
+  live.node.forEach(h => add(h, 'running', live.host ?? 'node'))
+  live.waiting.forEach(h => add(h, 'waiting', 'queue'))
+  return out
+}
+
+/** Appends a sample and keeps the last ten minutes; a sample closer than 4 s to the last one replaces it. */
+export function pushSample(history: StatusView['history'], sample: StatusView['history'][number]): StatusView['history'] {
+  const last = history[history.length - 1]
+  const kept = last && sample.t - last.t < 4_000 ? history.slice(0, -1) : history
+  return [...kept, sample].filter(s => s.t >= sample.t - 10 * 60_000)
+}
+
+/** Where a 0..max value sits on a bar, in percent, clamped. */
+export const pct = (v: number, max: number) => `${Math.max(0, Math.min(100, (v / max) * 100))}%` as `${number}%`
