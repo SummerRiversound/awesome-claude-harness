@@ -33,6 +33,14 @@ makes those commands share the cores instead.
    That includes anything started inside it with `&`. If the wrapper itself is killed, the
    command keeps its tokens until it exits, and so does anything it left running in the background.
 5. If free memory is low and other runs are going, a new run waits for memory too.
+6. Optional: a second machine you reach by ssh can take whole checks that only read the tree
+   (type check, full unit run, lint without fixes). Put `host=<ssh host>` (and optionally
+   `slots=2`, `workers=N`) in `~/.config/heavy-run/remote`. The working tree as it is, uncommitted
+   edits included, goes over as a git snapshot; `npm ci` runs there when the lock file changed; the
+   output streams back and the exit code is the check's. Commands that write files (`--fix`, `-u`,
+   `--write`, coverage), commits and pushes, and e2e runs stay on this machine, and so does every
+   check when the node is busy, off or fails to set up. The node needs ssh, git and Node.js on the
+   PATH of a login shell.
 
 Counting shares instead of measuring idle CPU is deliberate. Two sessions that both see six idle
 cores start at the same moment and overload the machine; counted shares cannot double-book.

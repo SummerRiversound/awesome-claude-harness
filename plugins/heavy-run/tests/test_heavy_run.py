@@ -450,3 +450,87 @@ class StatusJsonTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+FAKE_SSH = """#!/bin/bash
+# Stands in for ssh: runs the remote command here, in $HOME, as sshd would on the other machine.
+while [ $# -gt 0 ]; do case "$1" in -o|-p|-l|-i) shift 2;; -*) shift;; *) break;; esac; done
+host=$1; shift
+[ "$host" = down ] && exit 255
+cd "$HOME" && exec bash -c "$*"
+"""
+CHECK_JS = """const fs = require('fs');
+const read = f => fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : 'no';
+console.log(`cwd=${process.cwd()} a=${read('a.txt')} new=${read('new.txt')} gone=${read('gone.txt')}`);
+process.exit(Number(read('code.txt')));
+"""
+
+
+class RemoteTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.home = os.path.join(self.tmp, "home")
+        self.repo = os.path.join(self.tmp, "proj")
+        os.makedirs(self.home)
+        os.makedirs(self.repo)
+        files = {"package.json": json.dumps({"name": "proj", "version": "1.0.0", "scripts": {
+                     "type-check": "node check.js", "lint": "node check.js"}}),
+                 "package-lock.json": json.dumps({"name": "proj", "version": "1.0.0", "lockfileVersion": 3,
+                     "requires": True, "packages": {"": {"name": "proj", "version": "1.0.0"}}}),
+                 "check.js": CHECK_JS, "a.txt": "committed", "gone.txt": "here", "code.txt": "3",
+                 ".gitignore": "node_modules/\nout.txt\n"}
+        for name, body in files.items():
+            with open(os.path.join(self.repo, name), "w") as f:
+                f.write(body)
+        git = lambda *a: subprocess.run(["git", "-C", self.repo, *a], check=True, capture_output=True)
+        git("init", "-q")
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+        with open(os.path.join(self.repo, "a.txt"), "w") as f:
+            f.write("changed")  # uncommitted
+        with open(os.path.join(self.repo, "new.txt"), "w") as f:
+            f.write("yes")  # untracked
+        os.remove(os.path.join(self.repo, "gone.txt"))  # deleted, not committed
+        self.ssh = os.path.join(self.tmp, "fake-ssh")
+        make_hook(self.ssh, FAKE_SSH)
+        self.conf = os.path.join(self.tmp, "remote")
+
+    def run_here(self, cmd, host="node"):
+        with open(self.conf, "w") as f:
+            f.write(f"host={host}\nslots=1\n")
+        env = dict(BASE, HOME=self.home, HEAVY_DIR=os.path.join(self.tmp, "tokens"), HEAVY_REMOTE_CONF=self.conf,
+                   HEAVY_REMOTE_SSH=self.ssh, HEAVY_TOKENS="3", HEAVY_BIG="2", HEAVY_SMALL_LANE="0",
+                   HEAVY_MEM_MIN="0", HEAVY_WAIT_MAX="30")
+        p = subprocess.run([RUN, cmd], cwd=self.repo, capture_output=True, text=True, env=env, timeout=120)
+        out = os.path.join(self.repo, "out.txt")
+        if not os.path.exists(out):
+            return p, p.stdout
+        with open(out) as f:
+            text = f.read()
+        os.remove(out)
+        return p, text
+
+    def test_a_whole_check_runs_on_the_remote_with_the_working_tree_as_it_is(self):
+        p, out = self.run_here("npm run type-check > out.txt 2>&1")
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertIn("running on node", p.stderr)
+        self.assertIn(os.path.join(self.home, ".cache", "heavy-run-remote", "proj"), out)
+        self.assertIn("a=changed new=yes gone=no", out)
+        with open(os.path.join(self.repo, "a.txt"), "w") as f:
+            f.write("again")
+        os.remove(os.path.join(self.repo, "new.txt"))  # sent last time, gone now
+        p, out = self.run_here("npm run type-check 2>&1 | tail -3")
+        self.assertIn("a=again new=no", out)
+        self.assertIn("running on node", p.stderr)
+
+    def test_an_unreachable_remote_runs_the_check_here(self):
+        p, out = self.run_here("npm run type-check > out.txt 2>&1", host="down")
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertIn(f"cwd={self.repo} ", out)
+
+    def test_commands_that_write_files_or_name_local_paths_stay_here(self):
+        for cmd in ("npm run lint -- --fix > out.txt 2>&1", f"npm run lint -- {self.repo} > out.txt 2>&1",
+                    "npm run type-check -- -u > out.txt 2>&1"):
+            with self.subTest(cmd=cmd):
+                p, out = self.run_here(cmd)
+                self.assertNotIn("running on node", p.stderr)
