@@ -39,14 +39,18 @@ makes those commands share the cores instead.
    command keeps its tokens until it exits, and so does anything it left running in the background.
 5. If free memory is low and other runs are going, a new run waits for memory too.
 6. Optional: a second machine you reach by ssh can take whole checks that only read the tree
-   (type check, full unit run, lint without fixes). Put `host=<ssh host>` (and optionally
-   `slots=2`, `workers=N`) in `~/.config/heavy-run/remote`. The working tree as it is, uncommitted
-   edits included, goes over as a git snapshot; `npm ci` runs there when the lock file changed; the
-   output streams back and the exit code is the check's. Commands that write files (`--fix`, `-u`,
+   (type check, full unit run, lint without fixes; `uv run pytest` and `uv run pyright` in a uv
+   project). Put `host=<ssh host>` (and optionally `slots=2`, `workers=N`) in
+   `~/.config/heavy-run/remote`. The working tree as it is, uncommitted edits included, goes over as
+   a git snapshot; `npm ci` or `uv sync` runs there when the lock file changed, once per repository
+   (its worktrees share it); the output streams back and the exit code is the check's. Ports this
+   machine's Docker containers publish are forwarded to the same ports on the node, so a test that
+   needs the local database reaches it there too. Commands that write files (`--fix`, `-u`,
    `--write`, coverage), commits and pushes, and e2e runs stay on this machine, and so does every
    check when the node is off or fails to set up. A big check that has to wait takes whichever
    frees first, a node slot or the tokens here; a node that did not answer is skipped for two
-   minutes. The node needs ssh, git and Node.js on the PATH of a login shell.
+   minutes. The node needs ssh, git, and Node.js or uv (plus Rust for a project with Rust extensions) on the
+   PATH of a login shell.
 7. Every run appends one line to `~/.cache/heavy-run/runs.jsonl`: where it ran, seconds waited and
    run, exit code, and why it stayed here. `heavy-run --status --json` adds the node (host, slots,
    its runs, down or not, load) and the log's path, for a dashboard.

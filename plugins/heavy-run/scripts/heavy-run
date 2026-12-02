@@ -30,12 +30,14 @@ free memory is under HEAVY_MEM_MIN percent (default 15) and someone else holds t
 waits HEAVY_WAIT_MAX seconds (default 1800) gives up with exit 75.
 
 A remote node takes whole checks that only read the tree (npm run type-check / lint / test, vitest run
-or related, tsc, eslint, optionally after timeout N, nice or VAR=value; not with --fix, -u, --write,
+or related, tsc, eslint, uv run pytest / pyright, optionally after timeout N, nice or VAR=value; not with --fix, -u, --write,
 --coverage, --changed or a path of this machine; output
 redirections and a pipe into tail or head stay here). ~/.config/heavy-run/remote holds host=<ssh host>,
 optionally slots=N (default 2) and workers=N. The working tree as it is (uncommitted edits and new
-files, not ignored ones) goes over as a parentless git commit, npm ci runs there when package-lock.json
-changed, and the check runs with its output streamed back. With no node, a busy node, or a failed
+files, not ignored ones) goes over as a parentless git commit, npm ci (or uv sync) runs there when
+package-lock.json (or uv.lock) changed, and the check runs with its output streamed back. Ports this
+machine's Docker containers publish are forwarded to the same ports there, so a test reaches the
+database it would reach here. With no node, a busy node, or a failed
 connection or setup, the check runs here as before.
 
 HEAVY_SERVICE_PATTERN (a regex, unset by default) marks runs that use one shared service stack
@@ -97,10 +99,16 @@ TAKES_WORKERS = re.compile(r"\b(?:pytest|playwright|jest|vitest|mocha|make|cargo
 
 # Remote node: a whole check that only reads the tree may run on another machine reached by ssh.
 REMOTE_CONF = os.path.expanduser(os.environ.get("HEAVY_REMOTE_CONF", "~/.config/heavy-run/remote"))
-REMOTE_SSH = os.environ.get("HEAVY_REMOTE_SSH", "ssh -o BatchMode=yes -o ConnectTimeout=5")
+# One kept-open connection: a fresh ssh costs seconds, a reused one a few ms, and the ports forwarded for a run
+# stay on it for the next.
+REMOTE_SSH = os.environ.get("HEAVY_REMOTE_SSH", "ssh -o BatchMode=yes -o ConnectTimeout=5 -o ControlMaster=auto "
+                            "-o ControlPersist=600 -o ControlPath=~/.ssh/heavy-run-%C")
 # timeout N, nice and VAR=value may lead the command; they run on the node too.
 REMOTE_OK = re.compile(r"(?:(?:g?timeout\s+\S+|nice(?:\s+-n\s+\S+)?|[A-Za-z_]\w*=\S*)\s+)*"
-                       r"(?:npx\s+)?(?:npm\s+(?:run\s+)?(?:type-?check|lint|test)|vitest\s+(?:run|related)|tsc|eslint)(?=\s|$)")
+                       r"(?:npx\s+)?(?:npm\s+(?:run\s+)?(?:type-?check|lint|test)|vitest\s+(?:run|related)|tsc|eslint|"
+                       r"(?P<uv>uv\s+run\s+(?:--\S+\s+)*(?:pytest|pyright)))(?=\s|$)")
+# Ports Docker publishes here ("127.0.0.1:55432->5432/tcp"): a test on the node reaches them at the same port.
+DOCKER_PORT = re.compile(r"(?:^|,\s*)(?:127\.0\.0\.1|0\.0\.0\.0|\[?::\]?):(\d+)->")
 # Writes files back, watches, or names a path or variable of this machine.
 REMOTE_NO = re.compile(r"\s(?:--fix|-u|--update|--write|--watch|--coverage|--changed|--outputFile|--output-file)"
                        r"(?=[\s=]|$)|[$`~]|[\s=]/")
@@ -650,20 +658,30 @@ def remote_plan(argv, label):
     for i in range(0, len(steps), 2):
         step = steps[i]
         m = REMOTE_SPLIT.fullmatch(step)
-        if m and REMOTE_OK.match(m["cmd"].strip()) and not REMOTE_NO.search(" " + m["cmd"]):
+        ok = m and REMOTE_OK.match(m["cmd"].strip())
+        if ok and not REMOTE_NO.search(" " + m["cmd"]):
             if found is not None:
                 return None  # two checks: one would run here without tokens
-            found = i, m
+            found = i, m, "uv.lock" if ok["uv"] else "package-lock.json"
         elif TOOL.search(step) or re.match(r"\s*cd\b", step):
             return None  # another heavy step, or a cd that moves the check
     if found is None:
         return None
-    i, m = found
+    i, m, lock = found
     top = git_out("rev-parse", "--show-toplevel")
-    if not top or not os.path.isfile(os.path.join(top, "package-lock.json")):
+    if not top or not os.path.isfile(os.path.join(top, lock)):
         return None
-    return {"conf": conf, "cmd": m["cmd"].strip(), "rest": m["rest"], "top": top,
+    return {"conf": conf, "cmd": m["cmd"].strip(), "rest": m["rest"], "top": top, "lock": lock,
             "before": "".join(steps[:i]), "after": "".join(steps[i + 1:])}
+
+
+def docker_ports():
+    """Ports this machine's containers publish (a database a test needs, say); none when Docker is not running."""
+    try:
+        p = subprocess.run(["docker", "ps", "--format", "{{.Ports}}"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return sorted({int(x) for line in p.stdout.splitlines() for x in DOCKER_PORT.findall(line)}) if p.returncode == 0 else []
 
 
 def remote_slot(plan, label):
@@ -681,7 +699,9 @@ def remote_exec(plan, fd, slot, label, t0):
     runs here)."""
     conf, top = plan["conf"], plan["top"]
     host, ssh = conf["host"], shlex.split(REMOTE_SSH)
-    base = f".cache/heavy-run-remote/{os.path.basename(top)}/slot{slot}"
+    # Named after the repository, not the worktree: every worktree of it reuses the node's installed dependencies.
+    common = git_out("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=top) or os.path.join(top, ".git")
+    base = f".cache/heavy-run-remote/{os.path.basename(os.path.dirname(common))}/slot{slot}"
     rel = os.path.relpath(os.getcwd(), top)
 
     def say(msg):
@@ -704,9 +724,14 @@ def remote_exec(plan, fd, slot, label, t0):
                               cwd=top, capture_output=True, text=True, env=dict(os.environ, GIT_SSH_COMMAND=REMOTE_SSH))
         if push.returncode != 0:
             return say(f"could not send the tree to {host}, running here: {push.stderr.strip()[-200:]}")
-        prep = (f"cd {base} && git checkout -qf --detach {sha} && git clean -qfdx -e node_modules -e '.heavy-*' && "
-                f"h=$(git hash-object package-lock.json) && if [ \"$(cat .heavy-lock 2>/dev/null)\" != \"$h\" ]; then "
-                f"npm ci --no-audit --no-fund --loglevel=error && echo \"$h\" > .heavy-lock; fi")
+        lock = plan["lock"]
+        # The slots share one Cargo build dir, so a Rust extension in the uv project compiles once, not per slot.
+        install = ("npm ci --no-audit --no-fund --loglevel=error" if lock == "package-lock.json" else
+                   f"CARGO_TARGET_DIR=~/{os.path.dirname(base)}/cargo-target uv sync --frozen --quiet")
+        prep = (f"cd {base} && git checkout -qf --detach {sha} && "
+                f"git clean -qfdx -e node_modules -e .venv -e '.heavy-*' && "
+                f"h=$(git hash-object {lock}) && if [ \"$(cat .heavy-{lock} 2>/dev/null)\" != \"$h\" ]; then "
+                f"{install} && echo \"$h\" > .heavy-{lock}; fi")
         p = remote(prep, timeout=1800)
         if p.returncode != 0:
             return say(f"setup on {host} failed, running here: {(p.stderr or p.stdout).strip()[-300:]}")
@@ -715,7 +740,9 @@ def remote_exec(plan, fd, slot, label, t0):
                   f"VITEST_MIN_FORKS=1 {plan['cmd']}")
         say(f"running on {host} (slot {slot}, {n} workers)")
         t1 = time.time()
-        line = plan["before"] + shlex.join(ssh + [host, f"bash -lc {shlex.quote(script)}"]) + plan["rest"] + plan["after"]
+        forward = [a for port in docker_ports() for a in ("-R", f"{port}:localhost:{port}")]
+        line = (plan["before"] + shlex.join(ssh + forward + [host, f"bash -lc {shlex.quote(script)}"]) + plan["rest"]
+                + plan["after"])
         child = subprocess.Popen(["bash", "-c", line],
                                  start_new_session=True)
 
