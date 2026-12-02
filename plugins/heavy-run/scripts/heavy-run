@@ -295,8 +295,10 @@ def acquire_tokens(need, label, remote=None):
     start, last = START, 0.0
     try:
         while True:
-            got = remote() if remote and not mine else None
+            got = remote() if remote else None
             if got:
+                for fd in mine.values():  # tokens it took while waiting for the rest go back to the pool
+                    os.close(fd)
                 if last:
                     print(f"[heavy-run] got the remote node after {int(time.time() - start)}s", file=sys.stderr, flush=True)
                 return got
