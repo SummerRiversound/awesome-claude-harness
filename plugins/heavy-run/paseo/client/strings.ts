@@ -29,6 +29,7 @@ const en = {
     ok: 'Passed', failed: 'Failed · exit {{code}}', slots: '{{n}} slots',
   },
   d: { sec: '{{n}}s', min: '{{n}}m', hour: '{{n}}h', day: '{{n}}d' },
+  tab: { overview: 'Overview' },
   range: { '3m': '3 min', '15m': '15 min', '1h': '1 hour', ago: '{{r}} ago' },
   live: { pause: 'Pause', resume: 'Resume', on: 'Live · every 5s' },
   m: {
@@ -72,6 +73,7 @@ const ko: typeof en = {
     ok: '통과', failed: '실패 · 종료 코드 {{code}}', slots: '{{n}}칸',
   },
   d: { sec: '{{n}}초', min: '{{n}}분', hour: '{{n}}시간', day: '{{n}}일' },
+  tab: { overview: '개요' },
   range: { '3m': '3분', '15m': '15분', '1h': '1시간', ago: '{{r}} 전' },
   live: { pause: '일시정지', resume: '다시 갱신', on: '5초마다 갱신' },
   m: {

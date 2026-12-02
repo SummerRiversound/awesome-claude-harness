@@ -6,8 +6,9 @@ import { ScrollView, Text, View } from 'react-native'
 import { metricsRpc, type Range } from '../shared/metrics'
 import { statusRpc } from '../shared/status'
 import { Dashboard } from './dashboard'
-import type { T } from './kit'
+import { luminance, Segmented, type T } from './kit'
 import { strings } from './strings'
+import { TABS } from './tabs'
 
 function useStatus() {
   const load = useRpc(statusRpc)
@@ -15,16 +16,24 @@ function useStatus() {
 }
 
 export function StatusScreen({ theme, layout }: PluginScreenProps) {
+  const [tab, setTab] = useState('overview')
   const [range, setRange] = useState<Range>('15m')
   const [paused, setPaused] = useState(false)
   const q = useStatus()
   const readMetrics = useRpc(metricsRpc)
-  const metrics = useQuery({ queryKey: ['heavy-run', 'metrics', range], queryFn: () => readMetrics({ range }), refetchInterval: paused ? false : 5_000 })
+  const metrics = useQuery({ queryKey: ['heavy-run', 'metrics', range], queryFn: () => readMetrics({ range }), refetchInterval: paused ? false : 5_000, enabled: tab === 'overview' })
   const t = useTranslation(strings).t as unknown as T
   const c = theme.colors
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: c.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 28 }}>
-      {q.data ? <Dashboard c={c} t={t} s={q.data} metrics={metrics.data} range={range} onRange={setRange}
+    <ScrollView style={{ flex: 1, backgroundColor: c.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 28, gap: 20 }}>
+      {TABS.length ? (
+        <View style={{ maxWidth: 1180, width: '100%', alignSelf: 'center', flexDirection: 'row' }}>
+          <Segmented x={{ c, t, dark: luminance(c.surface0) < 0.2, now: Date.now() }} value={tab} onChange={setTab}
+            options={[{ value: 'overview', label: t('tab.overview'), icon: 'LayoutDashboard' }, ...TABS.map(x => ({ value: x.id, label: t(x.label), icon: x.icon }))]} />
+        </View>
+      ) : null}
+      {tab !== 'overview' ? (() => { const Tab = TABS.find(x => x.id === tab)!.View; return <Tab c={c} t={t} compact={layout.compact} /> })()
+        : q.data ? <Dashboard c={c} t={t} s={q.data} metrics={metrics.data} range={range} onRange={setRange}
           paused={paused} onPause={() => setPaused(p => !p)} compact={layout.compact} />
         : <Text style={{ color: c.foregroundMuted }}>{q.error ? t('error', { msg: (q.error as Error).message }) : t('loading')}</Text>}
     </ScrollView>
