@@ -9,10 +9,11 @@
   heavy-run --size <command>           print the size heavy-run would give the command
 
 Every session on this computer draws from one pool of HEAVY_TOKENS tokens (default: cores - 1).
-A whole suite, build, e2e run or hook-running push takes HEAVY_BIG tokens (default 3); a run
-narrowed to files or a name filter (-t, -k, -g, a test file path, file::test), a lone
-tsc/pyright/mypy, a commit (its hooks lint staged files) and prettier, eslint, ruff or markdownlint
-on named files take 1. An explicit worker count (-n 4, --workers 4, -j 4) takes that many.
+A whole suite, build, e2e run or a push that runs a pre-push hook takes HEAVY_BIG tokens
+(default 3); a run narrowed to files or a name filter (-t, -k, -g, a test file path, file::test), a
+lone tsc/pyright/mypy, a commit (its hooks lint staged files) and prettier, eslint, ruff or
+markdownlint on named files (or on `$(cat list)` / `$(git diff --name-only ...)`) take 1. Other git
+commands, and a commit or push with no hook to run, cost nothing. An explicit worker count (-n 4, --workers 4, -j 4) takes that many.
 Playwright always counts as big. HEAVY_SIZE=small|big overrides the guess.
 
 The run gets as many worker processes as tokens through HEAVY_WORKERS and the caps vitest,
@@ -65,6 +66,10 @@ TOOL = re.compile(r"\b(?:vitest|jest|pytest|playwright|mocha|pyright|tsc|mypy|ca
                   r"npm|pnpm|yarn|bun|git|pre-commit|vite|eslint|go|turbo|nx|tox|nox|unittest|dotnet|deno|"
                   r"prettier|ruff|markdownlint(?:-cli2?)?)\b")
 COMMIT = re.compile(r"\bgit(?:\s+-[Cc]\s+\S+|\s+-\S+)*\s+commit\b")
+GIT = re.compile(r"\A\s*(?:[A-Za-z_]\w*=\S*\s+)*git(?:\s+-[Cc]\s+\S+|\s+-\S+)*\s+(\S+)")
+# A file list a linter reads from a file or from the changed files: named files, not the whole tree.
+CHANGED = re.compile(r"\$\((?:cat\s|git\s+diff\b[^()]*?--name-only)[^()]*\)|`(?:cat\s|git\s+diff\b[^`]*?--name-only)[^`]*`")
+GUARD = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "hooks", "guard.py")
 LINTER = re.compile(r"\b(?:prettier|eslint|ruff(?:\s+(?:check|format))?|markdownlint(?:-cli2?)?)(?=\s|$)(.*)")
 RUNNER = re.compile(r"\b(?:vitest|jest|pytest|mocha|go test|(?:npm|pnpm|yarn|bun)(?: run)? (?:test|t)(?::\S+)?)\b")
 # Option values that name a file but do not narrow the run (config files, excluded paths).
@@ -87,17 +92,30 @@ def need_of(label):
     s = os.environ.get("HEAVY_SIZE", "").lower()
     if s in ("small", "big"):
         return 1 if s == "small" else BIG
+    label = CHANGED.sub(" changed-files.list ", label)
     segs = [NOT_FILTER.sub(" ", re.sub(r"\d?>>?&?\s*\S+", "", x)) for x in re.split(r"&&|\|\||;|\|", label)]
     explicit = [int(n) for x in segs for m in [TAKES_WORKERS.search(x)] if m for n in WORKERS.findall(x[m.end():])]
     if explicit:
         return max(1, min(SHARED, max(explicit)))
-    segs = [x for x in segs if TOOL.search(x)]
+    cwd, work, dropped = os.getcwd(), [], False
+    for x in segs:
+        w = x.split()
+        if w[:1] == ["cd"] and len(w) > 1:
+            cwd = os.path.join(cwd, os.path.expanduser(w[1].strip("'\"")))
+        git = GIT.search(x)
+        if git and not (git.group(1) in ("commit", "push") and hook_runs(x, cwd)):
+            dropped = True  # status, add, log...; a commit or push with no hook to run costs nothing
+        elif TOOL.search(x):
+            work.append(x)
+    if not work:
+        return 1 if dropped else BIG
+    segs = work
 
     def small(seg):
         if re.search(r"\bplaywright\b|[:\s]e2e\b", seg):
             return False  # spreads over its own workers whatever the filter
         if COMMIT.search(seg):
-            return True  # its hooks lint staged files; a push stays big (its hooks run whole checks)
+            return True  # its hooks lint staged files; a hooked push stays big (its hooks run whole checks)
         lint = LINTER.search(seg)
         if lint:  # small only when every path is a named file: not `.`, a directory or a glob
             paths = [a for a in lint.group(1).split() if not a.startswith("-") and not a.isdigit()]
@@ -106,7 +124,21 @@ def need_of(label):
             return bool(FILTER.search(seg))
         return bool(SINGLE.search(seg)) and not re.search(r"\b(?:npm|pnpm|yarn|bun)\b", seg)
 
-    return 1 if segs and all(small(x) for x in segs) else BIG
+    return 1 if all(small(x) for x in segs) else BIG
+
+
+def hook_runs(seg, cwd):
+    """Whether a git commit or push segment runs a repo hook, judged as the guard judges it.
+    True when that cannot be told, so an unknown push stays big."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("heavy_run_guard", GUARD)
+        g = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(g)
+        w, _ = g.strip_prefix(g.words_of(seg))
+        return g.git_heavy(w, cwd) if w and os.path.basename(w[0]) == "git" else True
+    except Exception:
+        return True
 
 
 def holder(path):

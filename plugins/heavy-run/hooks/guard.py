@@ -153,6 +153,18 @@ def git_paths(root, name):
     return tuple(lines[:3]) if out.returncode == 0 and len(lines) >= 3 else None
 
 
+def hooks_path_scope(root):
+    """Where core.hooksPath is set (local, global, ...), or None. A global dispatcher can sit inside
+    the repo that ships it; it is still a dispatcher, not that repo's own hook."""
+    import subprocess
+    try:
+        out = subprocess.run(["git", "-C", root, "config", "--show-scope", "--get", "core.hooksPath"],
+                             capture_output=True, text=True, timeout=3)
+    except Exception:
+        return None
+    return out.stdout.split("\t", 1)[0] if out.returncode == 0 else None
+
+
 def executable(p):
     return os.path.isfile(p) and os.access(p, os.X_OK)
 
@@ -164,7 +176,7 @@ def hook_installed(root, name):
     if not paths:
         return False  # cannot tell: let the call through rather than block on a guard error
     top, common, runs = paths
-    if runs.startswith(top + os.sep):
+    if runs.startswith(top + os.sep) and hooks_path_scope(root) not in ("global", "system"):
         if f"{os.sep}.husky{os.sep}_{os.sep}" in runs:  # husky 9 stubs exist for every hook
             return os.path.isfile(os.path.join(top, ".husky", name))
         return executable(runs)
