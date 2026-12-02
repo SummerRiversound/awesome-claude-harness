@@ -4,6 +4,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { type Outcome, RUNS_RANGE, type RunsRange, type RunsView, summarize, type Target, toRuns } from '../shared/runs'
 import { parseRuns } from '../shared/status'
+import { nodeHosts } from './metrics'
+import { LOCK_FILE } from './processes'
 
 const DIR = process.env.HEAVY_DIR ?? join(homedir(), '.cache', 'heavy-run')
 
@@ -14,9 +16,9 @@ export function readRuns({ range }: { range: RunsRange }): RunsView {
   try {
     const path = join(DIR, 'runs.jsonl')
     const runs = toRuns(parseRuns(existsSync(path) ? readFileSync(path, 'utf8') : ''), from)
-    return { now, from, range, runs, summary: summarize(runs, range, now), error: null }
+    return { now, from, range, runs, summary: summarize(runs, range, now), nodes: nodeHosts(), error: null }
   } catch (e) {
-    return { now, from, range, runs: [], summary: summarize([], range, now), error: (e as Error).message.slice(0, 200) }
+    return { now, from, range, runs: [], summary: summarize([], range, now), nodes: nodeHosts(), error: (e as Error).message.slice(0, 200) }
   }
 }
 
@@ -46,7 +48,7 @@ const WRAPPER = /(?:^|\/)scripts\/heavy-run(?:\s|$)/
 /** Lock files that may hold the run: the queue for a waiting run, local tokens and node slots for a running one. */
 function locks(sys: Sys, waiting: boolean): string[] {
   if (waiting) return sys.list(join(sys.dir, 'queue')).filter(f => /^q-.*\.lock$/.test(f)).map(f => join(sys.dir, 'queue', f))
-  return sys.list(sys.dir).filter(f => /^(?:tok|remote)\d+\.lock$/.test(f)).map(f => join(sys.dir, f))
+  return sys.list(sys.dir).filter(f => LOCK_FILE.test(f)).map(f => join(sys.dir, f))
 }
 
 /**

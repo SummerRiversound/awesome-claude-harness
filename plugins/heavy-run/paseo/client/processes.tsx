@@ -394,7 +394,7 @@ export function ProcessesTab({ c, t, compact }: TabProps) {
   const [width, setWidth] = useState(0)
   const root = useRef<View>(null)
 
-  useEffect(() => { // each read of the node is an ssh round trip, so typing waits for a pause
+  useEffect(() => { // each read of a node is an ssh round trip, so typing waits for a pause
     const id = setTimeout(() => { setQuery(text); setLimit(PAGE) }, 300)
     return () => clearTimeout(id)
   }, [text])
@@ -409,6 +409,10 @@ export function ProcessesTab({ c, t, compact }: TabProps) {
     placeholderData: keepPreviousData,
   })
   const d = q.data?.machine === machine ? q.data : undefined
+  const nodes = q.data?.nodes ?? []
+  useEffect(() => { // a node taken out of the node file
+    if (machine !== 'mac' && q.data && !q.data.nodes.includes(machine)) setMachine('mac')
+  }, [machine, q.data])
   const x: P = { c, t, dark: luminance(c.surface0) < 0.2, now: Date.now(), slot: agentSlots(d?.groups ?? [], PALETTE.length) }
   const byId = new Map(d?.groups.map(g => [g.id, g]) ?? [])
 
@@ -440,8 +444,10 @@ export function ProcessesTab({ c, t, compact }: TabProps) {
 
   const head: ReactNode = (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
-      <Segmented x={x} value={machine} onChange={m => { setMachine(m); setGroup(null); setVerdict(null); setLimit(PAGE) }}
-        options={[{ value: 'mac', label: t('procs.mac'), icon: 'Monitor' }, { value: 'node', label: t('procs.node'), icon: 'Laptop' }]} />
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, maxWidth: '100%' }}>
+        <Segmented x={x} value={machine} onChange={m => { setMachine(m); setGroup(null); setVerdict(null); setLimit(PAGE) }}
+          options={[{ value: 'mac', label: t('procs.mac'), icon: 'Monitor' }, ...nodes.map(h => ({ value: h, label: h, icon: 'Server' }))]} />
+      </ScrollView>
       <Pressable accessibilityRole="button" onPress={() => setPaused(p => !p)}
         style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, borderWidth: 1, borderColor: c.border }}>
         <Icon name={paused ? 'Play' : 'Pause'} size={13} color={c.foregroundMuted} />

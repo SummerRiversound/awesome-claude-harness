@@ -47,7 +47,7 @@ export function estimator(runs: LoggedRun[]): (cmd: string, cwd: string | null) 
 interface Hold { start: number; end: number; tokens: number }
 
 /** When each waiting run starts if every run takes `pick` of its guess: big runs in arrival order take the first
- * moment enough tokens are free here, or a free node slot when they may go there. Seconds from now. */
+ * moment enough tokens are free here, or a free slot on any node when they may go there. Seconds from now. */
 function simulate(spans: Span[], s: StatusView, guess: (x: Span) => Estimate | null, pick: 'p50' | 'p90'): Map<Span, number> {
   const now = s.now
   const dur = (x: Span) => guess(x)?.[pick] ?? 60
@@ -59,10 +59,13 @@ function simulate(spans: Span[], s: StatusView, guess: (x: Span) => Estimate | n
     if (g && ran > g.p90 * 1000) return now + ran * (pick === 'p50' ? 0.25 : 1)
     return Math.max(now + 1000, x.start + dur(x) * 1000)
   }
-  const node = s.remote && !s.remote.down ? s.remote.host : null
   const holds: Hold[] = spans.filter(x => x.state === 'running' && x.where === 'local').map(x => ({ start: now, end: endOf(x), tokens: x.tokens ?? 1 }))
-  const slots: number[] = node ? spans.filter(x => x.state === 'running' && x.where === node).map(endOf) : []
-  while (node && slots.length < s.remote!.slots) slots.push(now)
+  // One pool of slots over the nodes that answer: a run takes whichever frees first, on any of them.
+  const slots: number[] = []
+  for (const n of s.nodes.filter(n => !n.down)) {
+    const busy = spans.filter(x => x.state === 'running' && x.where === n.host).map(endOf)
+    slots.push(...busy, ...Array<number>(Math.max(0, n.slots - busy.length)).fill(now))
+  }
   const total = s.mac?.tokens ?? 1
   const out = new Map<Span, number>()
   let after = now

@@ -1,0 +1,114 @@
+{
+ "cores": 10,
+ "tokens": 9,
+ "tokens_in_use": 7,
+ "tokens_free": 2,
+ "big": 3,
+ "small": 1,
+ "small_lane": 2,
+ "wait_max": 1800,
+ "mem_min": 15,
+ "load": [
+  15.26904296875,
+  13.7177734375,
+  15.75341796875
+ ],
+ "mem_free": 53,
+ "holders": [
+  {
+   "pid": 52767,
+   "tokens": 3,
+   "held": 3,
+   "cmd": "npm test > /private/tmp/scratch/out.log",
+   "cwd": "/Users/me/src/web-app/.claude/worktrees/17299-modeling-builder-canvas",
+   "since": "16:07:05"
+  },
+  {
+   "pid": 90947,
+   "tokens": 3,
+   "held": 3,
+   "cmd": "uv run pre-commit run --hook-stage pre-push --from-ref origin/release/ga --to-ref HEAD --verbose > /private/tmp/scratch/out.log",
+   "cwd": "/Users/me/src/api-server/.claude/worktrees/17318-name-availability",
+   "since": "15:55:16"
+  },
+  {
+   "pid": 3302,
+   "tokens": 3,
+   "held": 1,
+   "cmd": "npx vitest run src/pages/ontology/graph-explorer/components/TextView.test.tsx src/lib/platform.test.ts src/layouts/ProtectedLayout.test.tsx 2>&1 | rg -n \"\u00d7|Test",
+   "cwd": "/Users/me/src/web-app/.claude/worktrees/17294-graph-text-select-all",
+   "since": "16:10:34"
+  }
+ ],
+ "waiting": [
+  {
+   "pid": 3302,
+   "tokens": 3,
+   "cmd": "npx vitest run src/pages/ontology/graph-explorer/components/TextView.test.tsx src/lib/platform.test.ts src/layouts/ProtectedLayout.test.tsx 2>&1 | rg -n \"\u00d7|Test",
+   "cwd": "/Users/me/src/web-app/.claude/worktrees/17294-graph-text-select-all",
+   "since": "16:03:45",
+   "node": false
+  },
+  {
+   "pid": 34630,
+   "tokens": 3,
+   "cmd": "git add docs/features/FSD-0001-collections.md && git commit -q -m \"docs(collections): split the sole owner lock sentence in FSD-0001\" 2>&1 | tail -1; git fetch ",
+   "cwd": "/Users/me/src/web-app/.claude/worktrees/17319-collection-sole-owner",
+   "since": "16:06:25",
+   "node": false
+  }
+ ],
+ "services": "free",
+ "runs_log": "/Users/me/.cache/heavy-run/runs.jsonl",
+ "nodes": [
+  {
+   "host": "wsl",
+   "slots": 4,
+   "running": [
+    {
+     "pid": 165,
+     "cmd": "npm test > /private/tmp/scratch/out.log",
+     "cwd": "/Users/me/src/web-app/.claude/worktrees/14822-length-limits",
+     "since": "15:22:00",
+     "host": "wsl"
+    },
+    {
+     "pid": 640,
+     "cmd": "npm test > /private/tmp/scratch/out.log",
+     "cwd": "/Users/me/src/web-app/.claude/worktrees/14824-ontology-name-length",
+     "since": "15:22:01",
+     "host": "wsl"
+    },
+    {
+     "pid": 85107,
+     "cmd": "npm test > /private/tmp/scratch/out.log",
+     "cwd": "/Users/me/src/web-app/.claude/worktrees/chunk-4-full",
+     "since": "15:32:21",
+     "host": "wsl"
+    },
+    {
+     "pid": 94585,
+     "cmd": "npx vitest run --reporter=dot",
+     "cwd": "/Users/me/.paseo/worktrees/1kmhyq06/ga-14655-rapid-click",
+     "since": "16:10:32",
+     "host": "wsl"
+    }
+   ],
+   "down": false,
+   "load": [
+    18.68,
+    17.44,
+    15.94
+   ],
+   "cores": 12
+  },
+  {
+   "host": "desk",
+   "slots": 2,
+   "running": [],
+   "down": true,
+   "load": null,
+   "cores": null
+  }
+ ]
+}

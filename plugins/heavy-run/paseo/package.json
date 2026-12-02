@@ -1,7 +1,7 @@
 {
   "name": "paseo-heavy-run",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
@@ -29,7 +29,7 @@
     "@types/node": "^24.0.0",
     "tsx": "^4.20.0"
   },
-  "description": "How the Claude sessions on this machine share CPU through heavy-run: tokens in use, the queue, the remote node, and recent runs.",
+  "description": "How the Claude sessions on this machine share CPU through heavy-run: tokens in use, the queue, the remote nodes, and recent runs.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/SummerRiversound/awesome-claude-harness.git",

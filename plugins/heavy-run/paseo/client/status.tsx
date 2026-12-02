@@ -20,6 +20,8 @@ export function StatusScreen({ theme, layout }: PluginScreenProps) {
   const [tab, setTab] = useState('overview')
   const [range, setRange] = useState<Range>('15m')
   const [paused, setPaused] = useState(false)
+  // Kept here so the open node card survives refreshes and tab switches; undefined until someone picks one.
+  const [openNode, setOpenNode] = useState<string | null>()
   const q = useStatus()
   const readMetrics = useRpc(metricsRpc)
   const metrics = useQuery({ queryKey: ['heavy-run', 'metrics', range], queryFn: () => readMetrics({ range }), refetchInterval: paused ? false : 5_000, enabled: tab === 'overview' })
@@ -44,19 +46,21 @@ export function StatusScreen({ theme, layout }: PluginScreenProps) {
       ) : null}
       {tab !== 'overview' ? (() => { const Tab = TABS.find(x => x.id === tab)!.View; return <Tab c={c} t={t} compact={layout.compact} /> })()
         : q.data ? <Dashboard c={c} t={t} s={q.data} metrics={metrics.data} range={range} onRange={setRange}
-          paused={paused} onPause={() => setPaused(p => !p)} compact={layout.compact} act={act} say={msg => toast.show(msg)} />
+          paused={paused} onPause={() => setPaused(p => !p)} compact={layout.compact} act={act} say={msg => toast.show(msg)}
+          openNode={openNode} onOpenNode={setOpenNode} />
         : <Text style={{ color: c.foregroundMuted }}>{q.error ? t('error', { msg: (q.error as Error).message }) : t('loading')}</Text>}
     </ScrollView>
   )
 }
 
-/** "6/9 · 2/3": slots in use here and on the node; amber while runs wait. */
+/** "6/9 · 2/3": slots in use here and on the nodes that answer; amber while runs wait. */
 export function StatusSidebarItem({ theme, currentScreen, openScreen }: PluginSidebarItemProps) {
   const s = useStatus().data
   const c = theme.colors
   const waiting = s?.spans.filter(x => x.state === 'waiting').length ?? 0
-  const onNode = s?.remote ? s.spans.filter(x => x.state === 'running' && x.where === s.remote!.host).length : 0
-  const label = s?.mac ? `${s.mac.used}/${s.mac.tokens}${s.remote ? ` · ${onNode}/${s.remote.slots}` : ''}` : null
+  const up = s?.nodes.filter(n => !n.down) ?? []
+  const onNodes = s?.spans.filter(x => x.state === 'running' && up.some(n => n.host === x.where)).length ?? 0
+  const label = s?.mac ? `${s.mac.used}/${s.mac.tokens}${up.length ? ` · ${onNodes}/${up.reduce((n, x) => n + x.slots, 0)}` : ''}` : null
   return (
     <SidebarRow
       icon="Cpu"

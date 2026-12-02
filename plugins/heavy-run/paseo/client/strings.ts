@@ -2,22 +2,24 @@ import { defineTranslations } from '@getpaseo/plugin/client'
 
 const en = {
   headline: {
-    nodeDown: 'Node not answering — everything runs on this Mac',
+    nodeDown: '{{host}} not answering — everything runs on this Mac',
+    someDown: '{{host}} not answering — the other nodes keep taking checks',
     nodeIdle: '{{waiting}} waiting, {{free}} node slots free',
     busy: '{{waiting}} waiting · oldest {{oldest}}',
     calm: '{{running}} running, none waiting',
     idle: 'Idle',
   },
   why: {
-    nodeIdle: 'Only a whole check written as one command (type check, lint, a test run) can go to the node. Scripts and chained commands stay on this Mac.',
+    nodeIdle: 'Only a whole check written as one command (type check, lint, a test run) can go to a node. Scripts and chained commands stay on this Mac.',
     slotsMac: 'A small check takes 1 slot; a whole test run or type check takes 3.',
     slotsNode: 'Only big checks go here, one slot each.',
     over: 'The cores have {{x}}× more work than they can run at once.',
-    queue: 'First come, first served. A big check takes whichever frees first: 3 slots on this Mac or 1 on the node.',
+    queue: 'First come, first served. A big check takes whichever frees first: 3 slots on this Mac or 1 on any node.',
+    addNode: 'Attach another computer you reach over ssh with heavy-run --add-node <ssh host>; big checks then run there too.',
     timeline: 'Dotted: waiting for a slot. Bar: running.',
   },
-  fact: { median: 'Typical wait {{d}}', node: '{{pct}}% on node', last: 'last hour' },
-  machine: { mac: 'This Mac', node: 'Node ({{host}})', free: 'Room', busy: 'Busy', over: 'Overloaded', down: 'Down' },
+  fact: { median: 'Typical wait {{d}}', node: '{{pct}}% on nodes', last: 'last hour' },
+  machine: { mac: 'This Mac', none: 'No nodes', free: 'Room', busy: 'Busy', over: 'Overloaded', down: 'Down' },
   slots: { used: '{{used}}/{{total}} slots', empty: 'Free slot' },
   cpu: { title: 'CPU', mem: 'Memory free', tip: '{{ago}} ago · {{pct}}%', tenAgo: '−10 min', now: 'now', collecting: 'Collecting…' },
   queue: { title: 'Queue', empty: 'Nothing waiting', more: '+{{n}} more' },
@@ -47,11 +49,11 @@ const en = {
   runs: {
     search: 'Search command, project or note', allProjects: 'All projects', projects: 'Projects', clear: 'Clear filters',
     count: '{{n}} runs', none: 'No runs match', empty: 'No runs in this range',
-    machine: { mac: 'This Mac', node: 'Node' },
+    machine: { mac: 'This Mac' },
     result: { ok: 'Passed', failed: 'Failed', stopped: 'Stopped' },
     range: { '1h': '1 hour', '6h': '6 hours', '24h': '24 hours', '7d': '7 days' },
     overTime: 'Over time', perBucket: '{{d}} per column',
-    facts: '{{node}}% on node · wait p50 {{p50}} · p90 {{p90}}',
+    facts: '{{node}}% on nodes · wait p50 {{p50}} · p90 {{p90}}',
     chartRuns: 'Runs by machine', chartWait: 'Wait', chartFail: 'Failed or stopped', p50: 'p50', p90: 'p90',
     byKind: 'By kind', byProject: 'By project', topWaits: 'Longest waits',
     sort: { count: 'Runs', ran: 'Run time', wait: 'Wait', failed: 'Failures' },
@@ -62,7 +64,7 @@ const en = {
     onlyProject: 'Only this project', onlyKind: 'Only {{kind}}',
     why: {
       overTime: 'Columns follow when each run was queued. Wait is the time a run spent before it got a slot; p90 means 9 in 10 runs waited less.',
-      node: 'The node takes big checks (type check, lint, a test run) when it has a free slot. Its runs are drawn in the accent colour.',
+      node: 'Nodes take big checks (type check, lint, a test run) when they have a free slot. Each node keeps its own colour.',
     },
   },
   procs: {
@@ -79,7 +81,7 @@ const en = {
     offline: 'Could not read {{host}}: {{msg}}', note: 'Agent names unavailable: {{msg}}',
     guard: {
       init: 'The system’s first process', user: 'Another user’s process',
-      paseo: 'Part of Paseo — stopping it would stop this app', link: 'The connection this dashboard reads the node through',
+      paseo: 'Part of Paseo — stopping it would stop this app', link: 'The connection this dashboard reads a node through',
     },
     menu: {
       what: 'What is this?', term: 'Stop (TERM)…', kill: 'Force stop (KILL)…', cancel: 'Cancel',
@@ -121,7 +123,7 @@ const en = {
     why: {
       who: 'CPU counts cores in use now (100% is one core). Memory is resident memory per process, so pages processes share count more than once.',
       avg: 'CPU time used divided by how long it has run.',
-      leftover: 'Processes still running after their heavy-run run ended: parent gone, in the run’s folder, a test or build tool, older than 30 minutes. On the node: anything left in the run’s slot folder.',
+      leftover: 'Processes still running after their heavy-run run ended: parent gone, in the run’s folder, a test or build tool, older than 30 minutes. On a node: anything left in the run’s slot folder.',
     },
   },
   range: { '3m': '3 min', '15m': '15 min', '1h': '1 hour', ago: '{{r}} ago' },
@@ -140,22 +142,24 @@ const en = {
 
 const ko: typeof en = {
   headline: {
-    nodeDown: '노트북 응답 없음 — 모든 검사가 이 맥에서 돌아요',
-    nodeIdle: '{{waiting}}건 대기 중, 노트북 {{free}}자리 비어 있음',
+    nodeDown: '{{host}} 응답 없음 — 모든 검사가 이 맥에서 돌아요',
+    someDown: '{{host}} 응답 없음 — 다른 노드가 검사를 받아요',
+    nodeIdle: '{{waiting}}건 대기 중, 노드 {{free}}자리 비어 있음',
     busy: '{{waiting}}건 대기 중 · 가장 오래 {{oldest}}',
     calm: '{{running}}건 실행 중, 대기 없음',
     idle: '쉬는 중',
   },
   why: {
-    nodeIdle: '노트북에는 명령 하나로 된 큰 검사(타입 검사, 린트, 테스트 실행)만 가요. 스크립트나 여러 명령을 이은 실행은 이 맥에 남아요.',
+    nodeIdle: '노드에는 명령 하나로 된 큰 검사(타입 검사, 린트, 테스트 실행)만 가요. 스크립트나 여러 명령을 이은 실행은 이 맥에 남아요.',
     slotsMac: '작은 검사는 1칸, 전체 테스트나 타입 검사 같은 큰 검사는 3칸을 써요.',
     slotsNode: '큰 검사만 오고, 검사 하나가 한 자리를 써요.',
     over: '코어가 한 번에 처리할 수 있는 양의 {{x}}배가 몰려 있어요.',
-    queue: '먼저 온 순서대로 들어가요. 큰 검사는 맥 3칸과 노트북 1자리 중 먼저 나는 쪽으로 가요.',
+    queue: '먼저 온 순서대로 들어가요. 큰 검사는 맥 3칸과 노드 1자리 중 먼저 나는 쪽으로 가요.',
+    addNode: 'ssh로 닿는 다른 컴퓨터는 heavy-run --add-node <ssh 호스트>로 붙여요. 그러면 큰 검사가 그곳에서도 돌아요.',
     timeline: '점선은 자리를 기다린 시간, 막대는 실행한 시간이에요.',
   },
-  fact: { median: '평소 대기 {{d}}', node: '노트북 처리 {{pct}}%', last: '최근 1시간' },
-  machine: { mac: '이 맥', node: '노트북 ({{host}})', free: '여유', busy: '바쁨', over: '과부하', down: '응답 없음' },
+  fact: { median: '평소 대기 {{d}}', node: '노드 처리 {{pct}}%', last: '최근 1시간' },
+  machine: { mac: '이 맥', none: '연결된 노드 없음', free: '여유', busy: '바쁨', over: '과부하', down: '응답 없음' },
   slots: { used: '{{total}}칸 중 {{used}}칸', empty: '빈 자리' },
   cpu: { title: 'CPU', mem: '메모리 여유', tip: '{{ago}} 전 · {{pct}}%', tenAgo: '10분 전', now: '지금', collecting: '기록 중…' },
   queue: { title: '대기열', empty: '기다리는 검사 없음', more: '외 {{n}}건' },
@@ -185,11 +189,11 @@ const ko: typeof en = {
   runs: {
     search: '명령, 프로젝트, 메모 검색', allProjects: '모든 프로젝트', projects: '프로젝트', clear: '필터 지우기',
     count: '{{n}}건', none: '맞는 실행 없음', empty: '이 기간에 실행 없음',
-    machine: { mac: '이 맥', node: '노트북' },
+    machine: { mac: '이 맥' },
     result: { ok: '통과', failed: '실패', stopped: '중지' },
     range: { '1h': '1시간', '6h': '6시간', '24h': '24시간', '7d': '7일' },
     overTime: '시간대별', perBucket: '막대 하나 {{d}}',
-    facts: '노트북 {{node}}% · 대기 p50 {{p50}} · p90 {{p90}}',
+    facts: '노드 {{node}}% · 대기 p50 {{p50}} · p90 {{p90}}',
     chartRuns: '기기별 실행', chartWait: '대기', chartFail: '실패·중지', p50: 'p50', p90: 'p90',
     byKind: '종류별', byProject: '프로젝트별', topWaits: '가장 오래 기다린 실행',
     sort: { count: '건수', ran: '실행 시간', wait: '대기', failed: '실패' },
@@ -200,11 +204,11 @@ const ko: typeof en = {
     onlyProject: '이 프로젝트만', onlyKind: '{{kind}}만',
     why: {
       overTime: '막대는 실행이 대기열에 들어온 시각을 따라요. 대기는 자리를 얻기 전까지 기다린 시간이고, p90은 10건 중 9건이 이보다 덜 기다렸다는 뜻이에요.',
-      node: '노트북은 자리가 비면 큰 검사(타입 검사, 린트, 테스트 실행)를 가져가요. 노트북 실행은 강조색으로 그려요.',
+      node: '노드는 자리가 비면 큰 검사(타입 검사, 린트, 테스트 실행)를 가져가요. 노드마다 색이 정해져 있어요.',
     },
   },
   procs: {
-    mac: '이 맥', node: '노트북', who: '누가 쓰고 있나', table: '프로세스',
+    mac: '이 맥', node: '노드', who: '누가 쓰고 있나', table: '프로세스',
     cpu: 'CPU', mem: '메모리', cores: '코어 {{n}}', nProcs: '프로세스 {{n}}개', cpuOf: '코어 {{total}}개 중 {{used}}개', memOf: '{{total}} 중 {{used}}',
     g: {
       agent: '{{title}}', agentNoTitle: '에이전트 {{id}}', run: '{{kind}} · {{project}}', leftover: '남은 프로세스 · {{kind}} · {{project}}',
@@ -217,7 +221,7 @@ const ko: typeof en = {
     offline: '{{host}}을(를) 읽지 못했어요: {{msg}}', note: '에이전트 이름을 못 읽었어요: {{msg}}',
     guard: {
       init: '시스템의 첫 프로세스', user: '다른 사용자의 프로세스',
-      paseo: 'Paseo의 일부 — 멈추면 이 앱이 멈춰요', link: '이 화면이 노트북을 읽는 연결',
+      paseo: 'Paseo의 일부 — 멈추면 이 앱이 멈춰요', link: '이 화면이 노드를 읽는 연결',
     },
     menu: {
       what: '이게 뭐예요?', term: '종료 (TERM)…', kill: '강제 종료 (KILL)…', cancel: '취소',
@@ -259,7 +263,7 @@ const ko: typeof en = {
     why: {
       who: 'CPU는 지금 쓰는 코어 수예요(100% = 코어 1개). 메모리는 프로세스별 상주 메모리라, 함께 쓰는 페이지는 여러 번 셀 수 있어요.',
       avg: '지금까지 쓴 CPU 시간을 실행 시간으로 나눈 값이에요.',
-      leftover: 'heavy-run 실행이 끝난 뒤에도 남은 프로세스예요: 부모가 없고, 그 실행의 폴더에서, 테스트·빌드 도구로, 30분 넘게 돈 것. 노트북에서는 끝난 실행의 슬롯 폴더에 남은 모든 것.',
+      leftover: 'heavy-run 실행이 끝난 뒤에도 남은 프로세스예요: 부모가 없고, 그 실행의 폴더에서, 테스트·빌드 도구로, 30분 넘게 돈 것. 노드에서는 끝난 실행의 슬롯 폴더에 남은 모든 것.',
     },
   },
   range: { '3m': '3분', '15m': '15분', '1h': '1시간', ago: '{{r}} 전' },

@@ -9,7 +9,7 @@ import {
 } from '../shared/processes'
 import type { Kind } from '../shared/status'
 import { kindOf } from '../shared/view'
-import { nodeHost, SSH } from './metrics'
+import { nodeHosts, SSH } from './metrics'
 
 /* ------------------------------------------------------------------ parsing */
 
@@ -128,7 +128,7 @@ export function parseNode(text: string, host: string): Snap {
     if (m) ids.set(Number(m[1]), m[2])
   }
   return {
-    machine: 'node', host, uid: Number(uid), cores: Number(nproc) || null,
+    machine: host, host, uid: Number(uid), cores: Number(nproc) || null,
     memTotal: Number(mem?.match(/(\d+) kB/)?.[1] ?? 0) * 1024 || null, table, ids, cwd,
   }
 }
@@ -137,6 +137,9 @@ export function parseNode(text: string, host: string): Snap {
 
 /** A heavy-run lock file: the wrapper's pid, where it ran and what. The file keeps its last holder after the run ends. */
 export interface Lock { file: string; pid: number; cwd: string; cmd: string }
+
+/** Local token locks `tok<i>.lock` and node slot locks `remote-<host>-<i>.lock`. */
+export const LOCK_FILE = /^(?:tok\d+|remote-.+-\d+)\.lock$/
 
 export function parseLock(file: string, text: string): Lock | null {
   try {
@@ -150,7 +153,7 @@ export function parseLock(file: string, text: string): Lock | null {
 function readLocks(): Lock[] {
   const dir = process.env.HEAVY_DIR ?? join(homedir(), '.cache', 'heavy-run')
   if (!existsSync(dir)) return []
-  return readdirSync(dir).filter(f => /^(?:tok|remote)\d+\.lock$/.test(f))
+  return readdirSync(dir).filter(f => LOCK_FILE.test(f))
     .map(f => { try { return parseLock(f, readFileSync(join(dir, f), 'utf8')) } catch { return null } })
     .filter((l): l is Lock => l != null)
 }
@@ -213,7 +216,7 @@ const SLOT = /\/\.cache\/heavy-run-remote\/([^/]+)\/slot(\d+)(?:\/|$)/
 
 /**
  * Node: a remote run is the tree whose working directory is a slot directory. It is live while the Mac's
- * remote<slot>.lock is held by a running wrapper for that project; otherwise the tree is left over once orphaned.
+ * remote-<host>-<slot>.lock is held by a running wrapper for that project; otherwise the tree is left over once orphaned.
  */
 export function nodeRoots(node: Snap, locks: Lock[], macTable: Raw[], agentName: (pid: number) => string | null): Map<number, Root> {
   const byPid = new Map(node.table.map(p => [p.pid, p]))
@@ -222,9 +225,9 @@ export function nodeRoots(node: Snap, locks: Lock[], macTable: Raw[], agentName:
     const m = node.cwd.get(p.pid)?.match(SLOT)
     if (!m || node.cwd.get(p.ppid)?.match(SLOT)?.[0] === m[0]) continue // only the top of each slot tree
     const [, repo, slot] = m
-    const l = locks.find(x => x.file === `remote${slot}.lock` && x.cwd.split('/').includes(repo))
+    const l = locks.find(x => x.file === `remote-${node.host}-${slot}.lock` && x.cwd.split('/').includes(repo))
     if (l && liveWrapper(l, macTable)) {
-      roots.set(p.pid, { id: `run:remote${slot}`, kind: 'run', label: repo, runKind: kindOf(l.cmd), detail: agentName(l.pid) })
+      roots.set(p.pid, { id: `run:slot${slot}`, kind: 'run', label: repo, runKind: kindOf(l.cmd), detail: agentName(l.pid) })
       continue
     }
     const parent = byPid.get(p.ppid)
@@ -400,32 +403,37 @@ async function agentDirectory(paseo: Paseo | null, notes: string[]) {
   return out
 }
 
+/** The host to ssh to for a machine the client names: only a node in the node file, never a host the client makes up. */
+function hostOf(machine: MachineId): string {
+  if (!nodeHosts().includes(machine)) throw new Error(`${machine} is not a configured node`)
+  return machine
+}
+
 /** Everything the list, explain, signal and reap need, read fresh: the machine, the runs on it, and who owns what. */
 async function survey(machine: MachineId, paseo: Paseo | null, notes: string[] = []) {
-  const host = nodeHost()
-  if (machine === 'node' && !host) throw new Error('no node configured')
+  const onNode = machine !== 'mac'
   const locks = readLocks()
   const [snap, mac, agents] = await Promise.all([
-    machine === 'mac' ? snapMac(true) : snapNode(host!),
-    machine === 'node' ? macPs() : null,
+    onNode ? snapNode(hostOf(machine)) : snapMac(true),
+    onNode ? macPs() : null,
     agentDirectory(paseo, notes),
   ])
   const macTable = mac ?? snap.table
-  const wrapperIds = machine === 'mac' ? snap.ids
+  const wrapperIds = !onNode ? snap.ids
     : await macIds(locks.filter(l => liveWrapper(l, macTable)).map(l => l.pid)).catch(() => new Map<number, string>())
   const agentName = (pid: number) => {
     const id = agentOf(pid, macTable, wrapperIds, process.env.PASEO_AGENT_ID ?? null)
     return id ? (agents.get(id)?.title || null) : null
   }
   let roots: Map<number, Root>
-  if (machine === 'mac') {
+  if (!onNode) {
     for (const p of snap.table) if (isMacLeftover(p, snap.uid)) snap.cwd.set(p.pid, (await macCwd(p.pid)) ?? '')
     roots = new Map([...macRuns(snap.table, locks, agentName), ...macLeftovers(snap.table, snap.uid, snap.cwd, locks)])
   } else {
     roots = nodeRoots(snap, locks, macTable, agentName)
   }
   const c = classify(snap.table, snap.ids, {
-    uid: snap.uid, linux: machine === 'node', selfPid: machine === 'mac' ? process.pid : null,
+    uid: snap.uid, linux: onNode, selfPid: onNode ? null : process.pid,
     inherited: process.env.PASEO_AGENT_ID ?? null, roots, agents,
   })
   return { snap, c }
@@ -439,9 +447,9 @@ export async function listProcs(input: ListInput, { paseo }: PluginHandlerContex
   try {
     const { snap, c } = await survey(input.machine, paseo, notes)
     return { machine: input.machine, host: snap.host, online: true, error: null, cores: snap.cores, memTotal: snap.memTotal,
-      groups: c.groups, ...view(toProcs(snap.table, c), c.groups, input), total: snap.table.length, notes }
+      groups: c.groups, ...view(toProcs(snap.table, c), c.groups, input), total: snap.table.length, notes, nodes: nodeHosts() }
   } catch (e) {
-    return { machine: input.machine, host: nodeHost() ?? '', online: false, error: (e as Error).message.slice(0, 200), notes, ...empty }
+    return { machine: input.machine, host: input.machine === 'mac' ? 'this Mac' : input.machine, online: false, error: (e as Error).message.slice(0, 200), notes, nodes: nodeHosts(), ...empty }
   }
 }
 
@@ -451,11 +459,11 @@ const termed = new Map<string, number>()
 
 async function send(machine: MachineId, pid: number, sig: 'TERM' | 'KILL') {
   if (machine === 'mac') process.kill(pid, sig === 'KILL' ? 'SIGKILL' : 'SIGTERM')
-  else await run('ssh', [...SSH, nodeHost()!, `kill -s ${sig} ${Math.trunc(pid)}`])
+  else await run('ssh', [...SSH, hostOf(machine), `kill -s ${sig} ${Math.trunc(pid)}`])
 }
 
 async function stillThere(machine: MachineId, pid: number, started: string) {
-  const table = machine === 'mac' ? await macPs() : (await snapNode(nodeHost()!)).table
+  const table = machine === 'mac' ? await macPs() : (await snapNode(hostOf(machine))).table
   return table.some(p => p.pid === pid && p.started === started)
 }
 
@@ -506,7 +514,7 @@ export async function reapProcs({ machine, targets }: { machine: MachineId; targ
     try { await send(machine, t.pid, 'TERM'); sent.push(t) } catch { skipped++ }
   }
   if (sent.length) await sleep(600)
-  const table = sent.length ? (machine === 'mac' ? await macPs() : (await snapNode(nodeHost()!)).table) : []
+  const table = sent.length ? (machine === 'mac' ? await macPs() : (await snapNode(hostOf(machine))).table) : []
   const still = sent.filter(t => table.some(p => p.pid === t.pid && p.started === t.started)).length
   return { stopped: sent.length - still, still, skipped }
 }

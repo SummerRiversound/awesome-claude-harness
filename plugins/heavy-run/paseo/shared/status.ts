@@ -31,7 +31,8 @@ export const statusView = z.object({
   now: z.number(),
   /** `lane`: tokens only small runs may take. */
   mac: z.object({ cores: z.number(), tokens: z.number(), used: z.number(), load: z.number().nullable(), memFree: z.number().nullable(), lane: z.number().optional() }).nullable(),
-  remote: z.object({ host: z.string(), slots: z.number(), down: z.boolean(), load: z.number().nullable(), cores: z.number().nullable() }).nullable(),
+  /** The configured nodes, in config order; empty when none. */
+  nodes: z.array(z.object({ host: z.string(), slots: z.number(), down: z.boolean(), load: z.number().nullable(), cores: z.number().nullable() })),
   /** Running and waiting runs, and runs that ended in the last fifteen minutes. */
   spans: z.array(span),
   hour: z.object({ runs: z.number(), onNode: z.number(), fellBack: z.number(), medianWait: z.number().nullable() }),
@@ -42,11 +43,12 @@ export type LoggedRun = z.infer<typeof logged>
 export type Kind = z.infer<typeof kind>
 export type Span = z.infer<typeof span>
 export type Eta = z.infer<typeof eta>
+export type NodeState = StatusView['nodes'][number]
 
 export const statusRpc = defineRpc({ name: 'status.read', input: z.object({}), output: statusView })
 
-/** Runs started in the last hour: how many, how many ran on the node, how many big checks stayed here
- * because of the node (its note says why), and the median wait of the runs that waited at all. */
+/** Runs started in the last hour: how many, how many ran on a node, how many big checks stayed here
+ * because of the nodes (its note says why), and the median wait of the runs that waited at all. */
 export function hourSummary(runs: LoggedRun[], now: number): StatusView['hour'] {
   const since = now - 3_600_000
   const recent = runs.filter(r => Date.parse(r.start) >= since)

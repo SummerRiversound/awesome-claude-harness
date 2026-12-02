@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
-  classify, clock, type Ctx, explainOf, isMacLeftover, type Lock, macLeftovers, macRuns, nodeRoots, parseAgentIds, parseLock,
-  parseNode, parsePs, type Raw, reapable, shortName, toProcs, vet, view,
+  classify, clock, type Ctx, explainOf, isMacLeftover, listProcs, type Lock, LOCK_FILE, macLeftovers, macRuns, nodeRoots, parseAgentIds,
+  parseLock, parseNode, parsePs, type Raw, reapable, shortName, toProcs, vet, view,
 } from '../server/processes'
 import { agentSlots, concernOf, procList, stateOf } from '../shared/processes'
 
@@ -14,7 +15,7 @@ const fx = (f: string) => readFileSync(join(import.meta.dirname, 'fixtures', f),
 const MAC = parsePs(fx('mac-ps.txt'))
 const IDS = new Map<number, string>(fx('mac-ids.txt').trim().split('\n').map(l => l.split(' ')).map(([p, id]) => [Number(p), id] as [number, string]))
 const LOCKS: Lock[] = fx('locks.txt').trim().split('\n').map(l => parseLock(l.slice(0, l.indexOf(' ')), l.slice(l.indexOf(' ') + 1))!)
-const NODE = parseNode(fx('node-read.txt'), 'node')
+const NODE = parseNode(fx('node-read.txt'), 'wsl')
 const ME = 501
 const SELF = 49360 // a Paseo plugin host
 const A = 'd7fff39a-84bb-4a17-abac-333127cdd615'
@@ -132,11 +133,13 @@ test('signal vetting re-checks identity, guards and TERM before KILL', () => {
 test('node: a slot tree is a live run while the Mac wrapper holds its lock', () => {
   const roots = nodeRoots(NODE, LOCKS, MAC, p => title(p))
   const c = classify(NODE.table, NODE.ids, ctx(roots, { uid: 1000, linux: true, selfPid: null }))
-  for (const pid of [116717, 116767, 116768, 116778]) assert.equal(c.groupOf.get(pid), 'run:remote0', String(pid))
+  for (const pid of [116717, 116767, 116768, 116778]) assert.equal(c.groupOf.get(pid), 'run:slot0', String(pid))
   const g = groupOf(c, 116768)
   assert.deepEqual([g.kind, g.label, g.runKind, g.detail, g.count], ['run', 'web-app', 'test', 'Fix the search page', 4])
   assert.equal(c.groupOf.get(88), 'os')
   assert.equal(c.groupOf.get(116592), 'other')
+  // the same slot on another node is that node's lock, not this one's
+  assert.equal(nodeRoots({ ...NODE, host: 'desk' }, LOCKS, MAC, () => null).size, 0)
 })
 
 test('node: once the wrapper is gone, an orphaned slot tree is left over and can be reaped', () => {
@@ -215,15 +218,35 @@ test('the table view filters, sorts and pages, and the list output fits its cont
   assert.deepEqual(view(procs, c.groups, { sort: { key: 'name', desc: false }, query: '', group: 'run:46223', limit: 50 }).procs.map(p => p.pid), [46223, 47769])
   assert.equal(view(procs, c.groups, { sort: { key: 'cpu', desc: true }, query: 'search page', group: null, limit: 50 }).matched, 8) // by agent title: its 6 processes and the run it started
   assert.equal(view(procs, c.groups, { sort: { key: 'cpu', desc: true }, query: '84214', group: null, limit: 50 }).procs[0].pid, 84214)
-  const out = { machine: 'mac', host: 'this Mac', online: true, error: null, cores: 12, memTotal: 1, groups: c.groups, procs: all.procs, matched: all.matched, total: 28, notes: [] }
+  const out = { machine: 'mac', host: 'this Mac', online: true, error: null, cores: 12, memTotal: 1, groups: c.groups, procs: all.procs, matched: all.matched, total: 28, notes: [], nodes: ['wsl', 'desk'] }
   assert.deepEqual(procList.parse(out), out)
 })
 
 test('a lock file names its wrapper; a torn one is skipped', () => {
-  const l: Lock = LOCKS.find(x => x.file === 'remote0.lock')!
+  const l: Lock = LOCKS.find(x => x.file === 'remote-wsl-0.lock')!
   assert.deepEqual([l.pid, l.cwd], [46223, '/Users/me/src/src/web-app'])
   assert.equal(parseLock('tok1.lock', '{"pid": 12'), null)
   assert.equal(LOCKS.length, 10)
+})
+
+test('lock files: local tokens and one slot set per node host; the old single-node names are not read', () => {
+  for (const f of ['tok0.lock', 'tok12.lock', 'remote-wsl-0.lock', 'remote-build.lan-3.lock']) assert.ok(LOCK_FILE.test(f), f)
+  for (const f of ['remote0.lock', 'remote-down-wsl', 'services.lock', 'slot0.lock']) assert.equal(LOCK_FILE.test(f), false, f)
+})
+
+test('the machine list is this Mac plus each node in the node file, and a machine not in it is never read', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'heavy-nodes-'))
+  const before = process.env.HEAVY_NODES
+  process.env.HEAVY_NODES = join(dir, 'nodes')
+  try {
+    writeFileSync(process.env.HEAVY_NODES, '# my machines\nwsl slots=4 workers=3\n\ndesk slots=2\n')
+    const out = await listProcs({ machine: 'elsewhere', sort: { key: 'cpu', desc: true }, query: '', group: null, limit: 10 }, { paseo: null } as never)
+    assert.deepEqual([out.online, out.error, out.nodes], [false, 'elsewhere is not a configured node', ['wsl', 'desk']])
+  } finally {
+    if (before == null) delete process.env.HEAVY_NODES
+    else process.env.HEAVY_NODES = before
+    rmSync(dir, { recursive: true })
+  }
 })
 
 test('agents get distinct palette slots that skip the run kinds on screen, and keep them across refreshes', () => {
