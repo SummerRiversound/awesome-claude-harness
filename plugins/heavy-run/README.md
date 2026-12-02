@@ -17,7 +17,8 @@ makes those commands share the cores instead.
    background with `&`, or one that already calls `heavy-run` in part), the call is sent back
    with the command to use instead.
 2. `heavy-run` takes tokens from one pool shared by every session (cores minus one). A whole
-   suite, build or hook-running push takes 3; a run narrowed to a file or test name, a commit
+   suite, build or hook-running push takes 3; a run narrowed to a test file or test name (not `vitest related`, which can pull in much of the
+   suite), a commit
    (its hooks lint staged files) and a formatter or linter on named files (or on `$(cat list)` or
    `$(git diff --name-only ...)`) take 1; other git commands, and a commit or push with no hook to
    run, cost nothing. Two tokens are

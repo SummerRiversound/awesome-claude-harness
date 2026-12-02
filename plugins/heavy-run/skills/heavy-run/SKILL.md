@@ -13,8 +13,8 @@ a call only when wrapping would change what runs (a trailing `&`, or a command t
 ## How the sharing works
 
 The computer has one pool of tokens, cores minus one by default. A whole suite, build, e2e run or
-hook-running push takes 3 tokens and gets 3 worker processes; a run narrowed to files or a name
-filter, a commit (its hooks lint staged files) and prettier, eslint, ruff or markdownlint on named
+hook-running push takes 3 tokens and gets 3 worker processes; a run narrowed to test files or a name
+filter (not `vitest related` or `jest --findRelatedTests`), a commit (its hooks lint staged files) and prettier, eslint, ruff or markdownlint on named
 files (or on `$(cat list)` / `$(git diff --name-only ...)`) take 1 token and 1 worker; other git
 commands, and a commit or push with no hook to run, take none; an explicit `-n N` or `--workers N` takes N tokens (up to the
 tokens outside the lane). Playwright always counts as big. `heavy-run --size <command>` prints which
