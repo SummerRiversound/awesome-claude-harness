@@ -575,6 +575,17 @@ class RemoteTest(unittest.TestCase):
         self.assertIn("running on node", p.stderr)
         self.assertGreaterEqual(self.runs()[-1]["waited"], 2)
 
+    def test_a_check_holding_some_local_tokens_still_takes_the_node_when_it_frees(self):
+        tokens = os.path.join(self.tmp, "tokens")
+        os.makedirs(tokens, exist_ok=True)
+        held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(2)]  # one token left: it takes it and waits
+        node = try_hold(os.path.join(tokens, "remote0.lock"))
+        threading.Timer(3, os.close, [node]).start()
+        p, out = self.run_here("npm run type-check > out.txt 2>&1")
+        for fd in held:
+            os.close(fd)
+        self.assertIn("running on node", p.stderr)
+
     def test_status_json_shows_the_node(self):
         with open(self.conf, "w") as f:
             f.write("host=node\nslots=2\n")
