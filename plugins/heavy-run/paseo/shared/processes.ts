@@ -2,7 +2,8 @@ import { defineRpc } from '@getpaseo/plugin'
 import { z } from 'zod'
 import { kind } from './status'
 
-export const machineId = z.enum(['mac', 'node'])
+/** 'mac', or a configured node's ssh host (the server refuses any other). */
+export const machineId = z.string().min(1).max(255)
 export const sortKey = z.enum(['name', 'group', 'cpu', 'avg', 'rss', 'elapsed'])
 /** Who a process works for: an agent, a heavy-run run, what a run left behind after its wrapper exited, Paseo, the OS, or nobody known. */
 export const groupKind = z.enum(['agent', 'run', 'leftover', 'paseo', 'os', 'other'])
@@ -54,6 +55,8 @@ export const procList = z.object({
   total: z.number(),
   /** Something the list could not do, such as reading agent titles. */
   notes: z.array(z.string()),
+  /** The configured nodes, in config order, for the machine picker. */
+  nodes: z.array(z.string()),
 })
 
 export const listInput = z.object({

@@ -14,14 +14,32 @@ function run(cmd: string, args: string[], timeout = 5_000): Promise<string> {
     execFile(cmd, args, { timeout, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(stdout))))
 }
 
-/** The node heavy-run sends checks to, from its config (`host=`), or null. */
-export function nodeHost(): string | null {
-  const path = process.env.HEAVY_REMOTE_CONF ?? join(homedir(), '.config', 'heavy-run', 'remote')
-  if (!existsSync(path)) return null
-  return readFileSync(path, 'utf8').match(/^host=(\S+)/m)?.[1] ?? null
+/** The nodes in heavy-run's node file, in its order: the first word of each line, `#` comments and blank lines skipped. */
+export function parseNodes(text: string): string[] {
+  const hosts: string[] = []
+  for (const line of text.split('\n')) {
+    const host = line.replace(/#.*/, '').trim().split(/\s+/)[0]
+    // a host starting with '-' would reach ssh as an option
+    if (host && !host.startsWith('-') && !hosts.includes(host)) hosts.push(host)
+  }
+  return hosts
 }
 
-// One kept-open connection: a fresh ssh to the node costs ~2.7 s, a reused one ~0.05 s. The socket lives in
+/** The nodes heavy-run sends checks to (`HEAVY_NODES`, else ~/.config/heavy-run/nodes), read fresh on each call. */
+export function nodeHosts(): string[] {
+  try {
+    return parseNodes(readFileSync(process.env.HEAVY_NODES ?? join(homedir(), '.config', 'heavy-run', 'nodes'), 'utf8'))
+  } catch {
+    return []
+  }
+}
+
+/** One entry per host in config order, keeping the entries (and their history) of hosts that stay. */
+export function reconcile<T>(have: Map<string, T>, hosts: string[], make: (host: string) => T): Map<string, T> {
+  return new Map(hosts.map(h => [h, have.get(h) ?? make(h)]))
+}
+
+// One kept-open connection per node: a fresh ssh costs ~2.7 s, a reused one ~0.05 s. The socket lives in
 // ~/.ssh because macOS's per-user temp dir makes the path longer than a Unix socket allows.
 export const SSH = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4', '-o', 'ControlMaster=auto', '-o', 'ControlPersist=600',
   '-o', `ControlPath=${join(homedir(), '.ssh', 'heavy-run-%C')}`]
@@ -48,6 +66,8 @@ class Probe {
   prev: Ticks | null = null
   machine: Omit<Machine, 'history'>
   slowAt = 0
+  /** A read still running: the next tick skips this machine instead of piling up. */
+  busy = false
   constructor(id: Machine['id'], host: string) {
     this.machine = { id, host, online: false, model: null, coreCount: null, uptime: null, disk: null, thermal: null }
   }
@@ -105,26 +125,32 @@ async function sampleNode(p: Probe, now: number) {
   }
 }
 
-/** Samples this machine and the node every five seconds, whether or not anyone is looking, and keeps an hour. */
+/**
+ * Samples this machine and every configured node every five seconds, whether or not anyone is looking, and keeps an
+ * hour. Each machine is read on its own, so a slow or unreachable node delays nobody else. The node file is read
+ * again on each tick, so an added node shows without a restart.
+ */
 export function startSampler() {
   const mac = new Probe('mac', 'this Mac')
-  const host = nodeHost()
-  const node = host ? new Probe('node', host) : null
-  let busy = false
-  const tick = async () => {
-    if (busy) return // a slow ssh must not pile up samples
-    busy = true
-    const now = Date.now()
-    await Promise.all([sampleMac(mac, now), node ? sampleNode(node, now) : null])
-    busy = false
+  let nodes = new Map<string, Probe>()
+  const sample = (p: Probe, now: number, read: (p: Probe, now: number) => Promise<void>) => {
+    if (p.busy) return
+    p.busy = true
+    void read(p, now).catch(() => {}).finally(() => { p.busy = false })
   }
-  void tick()
+  const tick = () => {
+    const now = Date.now()
+    nodes = reconcile(nodes, nodeHosts(), host => new Probe(host, host))
+    sample(mac, now, sampleMac)
+    for (const p of nodes.values()) sample(p, now, sampleNode)
+  }
+  tick()
   const timer = setInterval(tick, EVERY)
   const read = ({ range }: { range: Range }): MetricsView => {
     const now = Date.now()
     return {
       now,
-      machines: [mac, ...(node ? [node] : [])].map(p => ({ ...p.machine, history: downsample(p.history, now, RANGE_MS[range]) })),
+      machines: [mac, ...nodes.values()].map(p => ({ ...p.machine, history: downsample(p.history, now, RANGE_MS[range]) })),
     }
   }
   return { read, stop: () => clearInterval(timer) }

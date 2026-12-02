@@ -50,13 +50,14 @@ export function StatusScreen({ theme, layout }: PluginScreenProps) {
   )
 }
 
-/** "6/9 · 2/3": slots in use here and on the node; amber while runs wait. */
+/** "6/9 · 2/3": slots in use here and on the nodes that answer; amber while runs wait. */
 export function StatusSidebarItem({ theme, currentScreen, openScreen }: PluginSidebarItemProps) {
   const s = useStatus().data
   const c = theme.colors
   const waiting = s?.spans.filter(x => x.state === 'waiting').length ?? 0
-  const onNode = s?.remote ? s.spans.filter(x => x.state === 'running' && x.where === s.remote!.host).length : 0
-  const label = s?.mac ? `${s.mac.used}/${s.mac.tokens}${s.remote ? ` · ${onNode}/${s.remote.slots}` : ''}` : null
+  const up = s?.nodes.filter(n => !n.down) ?? []
+  const onNodes = s?.spans.filter(x => x.state === 'running' && up.some(n => n.host === x.where)).length ?? 0
+  const label = s?.mac ? `${s.mac.used}/${s.mac.tokens}${up.length ? ` · ${onNodes}/${up.reduce((n, x) => n + x.slots, 0)}` : ''}` : null
   return (
     <SidebarRow
       icon="Cpu"

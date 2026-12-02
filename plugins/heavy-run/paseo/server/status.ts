@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { hourSummary, parseRuns, type StatusView } from '../shared/status'
+import { hourSummary, type LoggedRun, parseRuns, type StatusView } from '../shared/status'
 import { withEta } from '../shared/eta'
 import { toSpans } from '../shared/view'
 
@@ -33,27 +33,31 @@ function tail(path: string): string {
 }
 
 const empty = (error: string): StatusView =>
-  ({ now: Date.now(), mac: null, remote: null, spans: [], hour: hourSummary([], Date.now()), error })
+  ({ now: Date.now(), mac: null, nodes: [], spans: [], hour: hourSummary([], Date.now()), error })
+
+/** The view from `heavy-run --status --json` and the run log: each node as configured, every run on every node. */
+export function toView(s: Record<string, any>, runs: LoggedRun[], now: number): StatusView {
+  const nodes: Record<string, any>[] = s.nodes ?? []
+  const view: StatusView = {
+    now,
+    mac: { cores: s.cores, tokens: s.tokens, used: s.tokens_in_use, load: s.load?.[0] ?? null, memFree: s.mem_free ?? null, lane: s.small_lane ?? 0 },
+    nodes: nodes.map(n => ({ host: n.host, slots: n.slots, down: !!n.down, load: n.down ? null : (n.load?.[0] ?? null), cores: n.cores ?? null })),
+    spans: toSpans(runs, {
+      holders: s.holders ?? [], waiting: s.waiting ?? [],
+      node: nodes.flatMap(n => (n.running ?? []).map((h: Record<string, any>) => ({ ...h, host: h.host ?? n.host }))),
+    }, now),
+    hour: hourSummary(runs, now),
+    error: null,
+  }
+  return { ...view, spans: withEta(view, runs) }
+}
 
 export async function loadStatus(): Promise<StatusView> {
   const bin = heavyRunPath()
   if (!bin) return empty('heavy-run is not installed')
   try {
     const s = await statusJson(bin)
-    const now = Date.now()
-    const runs = parseRuns(tail(s.runs_log ?? join(homedir(), '.cache', 'heavy-run', 'runs.jsonl')))
-    const r = s.remote
-    const macLoad = s.load?.[0] ?? null
-    const nodeLoad = r && !r.down ? (r.load?.[0] ?? null) : null
-    const view: StatusView = {
-      now,
-      mac: { cores: s.cores, tokens: s.tokens, used: s.tokens_in_use, load: macLoad, memFree: s.mem_free ?? null, lane: s.small_lane ?? 0 },
-      remote: r ? { host: r.host, slots: r.slots, down: r.down, load: nodeLoad, cores: r.cores ?? null } : null,
-      spans: toSpans(runs, { holders: s.holders, waiting: s.waiting, node: r?.running ?? [], host: r?.host ?? null }, now),
-      hour: hourSummary(runs, now),
-      error: null,
-    }
-    return { ...view, spans: withEta(view, runs) }
+    return toView(s, parseRuns(tail(s.runs_log ?? join(homedir(), '.cache', 'heavy-run', 'runs.jsonl'))), Date.now())
   } catch (e) {
     return empty(`heavy-run --status failed: ${(e as Error).message.slice(0, 200)}`)
   }

@@ -4,12 +4,12 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import {
-  filterRuns, type Filter, NO_FILTER, type Result, type Run, RUNS_RANGE, runsRpc, type RunsRange, type RunsView, summarize, type Where,
+  filterRuns, type Filter, hostOrder, NO_FILTER, type Result, type Run, RUNS_RANGE, runsRpc, type RunsRange, type RunsView, summarize,
 } from '../shared/runs'
 import type { Kind } from '../shared/status'
 import { pct } from '../shared/view'
 import {
-  Chart, type Colors, ContextMenu, type Ctx, dur, KIND_ICON, KindBadge, kindColor, KINDS, luminance, type MenuItem, menuProps, NUM, Panel,
+  Chart, type Colors, ContextMenu, type Ctx, dur, KIND_ICON, KindBadge, kindColor, KINDS, luminance, type MenuItem, menuProps, NUM, PALETTE, Panel,
   type Point, pointOf, Segmented, type T, Tip, Title, Why,
 } from './kit'
 import type { TabProps } from './tabs'
@@ -17,9 +17,14 @@ import type { TabProps } from './tabs'
 const RANGES: RunsRange[] = ['1h', '6h', '24h', '7d']
 const RESULTS: Result[] = ['ok', 'failed', 'stopped']
 const RESULT_ICON: Record<Result, string> = { ok: 'CircleCheck', failed: 'OctagonX', stopped: 'CircleSlash' }
-const MACHINE_ICON: Record<Where, string> = { mac: 'Monitor', node: 'Laptop' }
+const hostIcon = (host: string) => (host === 'local' ? 'Monitor' : 'Server')
 const resultColor = (x: Ctx, r: Result) => (r === 'ok' ? x.c.statusSuccess : r === 'failed' ? x.c.statusDanger : x.c.foregroundMuted)
-const machineColor = (x: Ctx, m: Where) => (m === 'node' ? x.c.accent : x.c.foregroundMuted)
+/** This Mac grey; each node the next palette colour in host order, never reused. */
+// shortcut: hosts past the palette's eight share the border colour; give them their own once someone attaches that many.
+const hostColor = (x: Ctx, host: string, order: string[]) => {
+  const i = order.indexOf(host) - 1
+  return host === 'local' ? x.c.foregroundMuted : i >= 0 && i < PALETTE.length ? PALETTE[i][x.dark ? 1 : 0] : x.c.border
+}
 const muted = (x: Ctx, size = 12) => ({ color: x.c.foregroundMuted, fontSize: size })
 const hovered = (st: { pressed: boolean }) => (st as { hovered?: boolean }).hovered || st.pressed
 
@@ -110,7 +115,7 @@ function Detail({ x, r, onCopy }: { x: Ctx; r: Run; onCopy: () => void }) {
       </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 28, rowGap: 10 }}>
         <Field x={x} label={x.t('runs.detail.cwd')}><Text style={line}>{r.project}</Text></Field>
-        <Field x={x} label={x.t('runs.detail.host')}><Text style={line}>{r.machine === 'mac' ? x.t('runs.machine.mac') : r.host}</Text></Field>
+        <Field x={x} label={x.t('runs.detail.host')}><Text style={line}>{r.host === 'local' ? x.t('runs.machine.mac') : r.host}</Text></Field>
         <Field x={x} label={x.t('runs.col.result')}>
           <Text style={{ ...line, color: resultColor(x, r.result) }}>{r.code ? x.t('runs.detail.exit', { code: r.code }) : x.t('runs.result.ok')}</Text>
         </Field>
@@ -134,12 +139,14 @@ function Detail({ x, r, onCopy }: { x: Ctx; r: Run; onCopy: () => void }) {
 type Col = 'kind' | 'project' | 'machine' | 'queued' | 'wait' | 'ran' | 'result'
 const ORDER: Record<Col, (a: Run, b: Run) => number> = {
   kind: (a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind), project: (a, b) => a.project.localeCompare(b.project),
-  machine: (a, b) => a.machine.localeCompare(b.machine), queued: (a, b) => a.queued - b.queued,
+  machine: (a, b) => a.host.localeCompare(b.host), queued: (a, b) => a.queued - b.queued,
   wait: (a, b) => a.wait - b.wait, ran: (a, b) => a.ran - b.ran, result: (a, b) => RESULTS.indexOf(a.result) - RESULTS.indexOf(b.result),
 }
 const NUMERIC: Col[] = ['queued', 'wait', 'ran']
 
-function Table({ x, runs, compact, onMenu, onCopy }: { x: Ctx; runs: Run[]; compact: boolean; onMenu: (r: Run, at: Point) => void; onCopy: (r: Run) => void }) {
+function Table({ x, runs, compact, hosts, onMenu, onCopy }: {
+  x: Ctx; runs: Run[]; compact: boolean; hosts: string[]; onMenu: (r: Run, at: Point) => void; onCopy: (r: Run) => void
+}) {
   const [sort, setSort] = useState<{ col: Col; desc: boolean }>({ col: 'queued', desc: true })
   const [limit, setLimit] = useState(50)
   const [sel, setSel] = useState<string | null>(null)
@@ -182,8 +189,8 @@ function Table({ x, runs, compact, onMenu, onCopy }: { x: Ctx; runs: Run[]; comp
                 ) : col === 'project' ? <Text numberOfLines={1} style={{ color: x.c.foreground, fontSize: 13 }}>{r.project}</Text>
                   : col === 'machine' ? (
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                      <Icon name={MACHINE_ICON[r.machine]} size={14} color={machineColor(x, r.machine)} />
-                      <Text numberOfLines={1} style={muted(x)}>{r.machine === 'mac' ? 'Mac' : r.host}</Text>
+                      <Icon name={hostIcon(r.host)} size={14} color={hostColor(x, r.host, hosts)} />
+                      <Text numberOfLines={1} style={{ ...muted(x), flexShrink: 1 }}>{r.host === 'local' ? 'Mac' : r.host}</Text>
                     </View>
                   ) : col === 'queued' ? <Text style={{ ...muted(x), ...NUM }}>{when(r.queued, x.now)}</Text>
                   : col === 'wait' ? <Text style={{ color: r.wait >= 60 ? x.c.statusWarning : x.c.foregroundMuted, fontSize: 12, ...NUM }}>{r.wait >= 1 ? dur(x, r.wait) : '–'}</Text>
@@ -246,6 +253,8 @@ export function RunsBody({ c, t, compact, data, range, onRange, say }: {
   })
 
   const count = (pred: (r: Run) => boolean) => data.runs.filter(pred).length
+  const hosts = hostOrder(data.nodes, data.runs)
+  const hostName = (h: string) => (h === 'local' ? t('runs.machine.mac') : h)
   const { ms, bucket } = RUNS_RANGE[range]
   const times = sum.buckets.map(b => b.t)
   const stamp = (tm: number) => (ms > 6 * 3_600_000 ? `${new Date(tm).getMonth() + 1}/${new Date(tm).getDate()} ` : '') +
@@ -286,8 +295,9 @@ export function RunsBody({ c, t, compact, data, range, onRange, say }: {
       </View>
 
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-        {(['mac', 'node'] as Where[]).map(m => (
-          <Chip key={m} x={x} on={f.machine.includes(m)} icon={MACHINE_ICON[m]} label={t(`runs.machine.${m}`)} count={count(r => r.machine === m)} onPress={() => toggle('machine', m)} />
+        {hosts.map(h => (
+          <Chip key={h} x={x} on={f.machine.includes(h)} label={hostName(h)} count={count(r => r.host === h)} onPress={() => toggle('machine', h)}
+            mark={<Icon name={hostIcon(h)} size={13} color={hostColor(x, h, hosts)} />} />
         ))}
         <View style={{ width: 1, height: 18, backgroundColor: c.border, marginHorizontal: 4 }} />
         {KINDS.map(k => (
@@ -318,11 +328,10 @@ export function RunsBody({ c, t, compact, data, range, onRange, say }: {
             <Text style={{ color: c.foreground, fontSize: 12, fontWeight: '500' }}>{t('runs.chartRuns')}</Text>
             <Why x={x} text={t('runs.why.node')} />
             <View style={{ flex: 1 }} />
-            <Legend x={x} items={[[machineColor(x, 'mac'), t('runs.machine.mac')], [machineColor(x, 'node'), t('runs.machine.node')]]} />
+            <Legend x={x} items={hosts.map(h => [hostColor(x, h, hosts), hostName(h)])} />
           </View>
-          <Chart {...chart} height={96} max={Math.max(1, ...sum.buckets.map(b => b.mac + b.node))} format={v => String(v)}
-            layers={[{ label: t('runs.machine.mac'), color: machineColor(x, 'mac'), values: sum.buckets.map(b => b.mac) },
-              { label: t('runs.machine.node'), color: machineColor(x, 'node'), values: sum.buckets.map(b => b.node) }]} />
+          <Chart {...chart} height={96} max={Math.max(1, ...sum.buckets.map(b => Object.values(b.hosts).reduce((n, v) => n + v, 0)))} format={v => String(v)}
+            layers={hosts.map(h => ({ label: hostName(h), color: hostColor(x, h, hosts), values: sum.buckets.map(b => b.hosts[h] ?? 0) }))} />
         </View>
         <View style={{ gap: 6 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -419,7 +428,7 @@ export function RunsBody({ c, t, compact, data, range, onRange, say }: {
       <Panel x={x} icon="ListTree" title={<Title x={x}>{t('tab.runs')}</Title>}
         right={<Text style={{ ...muted(x), ...NUM }}>{active ? t('runs.of', { shown: shown.length, total: data.runs.length }) : t('runs.count', { n: shown.length })}</Text>}>
         {data.runs.length === 0 ? <Text style={muted(x, 13)}>{t('runs.empty')}</Text>
-          : <Table x={x} runs={shown} compact={compact} onMenu={runMenu} onCopy={copy} />}
+          : <Table x={x} runs={shown} compact={compact} hosts={hosts} onMenu={runMenu} onCopy={copy} />}
       </Panel>
 
       <ContextMenu x={x} at={menu?.at ?? null} title={menu?.title} items={menu?.items ?? []} onClose={() => setMenu(null)} />

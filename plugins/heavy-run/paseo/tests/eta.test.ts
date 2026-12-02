@@ -13,7 +13,7 @@ const live = (state: Span['state'], cmd: string, o: Partial<Span> = {}): Span =>
   tokens: 3, code: null, cmd, cwd: '/work/proj', note: null, pid: 1, since: '11:59:00', ...o,
 })
 const view = (spans: Span[], o: Partial<StatusView> = {}): StatusView => ({
-  now: NOW, mac: { cores: 10, tokens: 9, used: 6, load: null, memFree: null, lane: 2 }, remote: null, spans,
+  now: NOW, mac: { cores: 10, tokens: 9, used: 6, load: null, memFree: null, lane: 2 }, nodes: [], spans,
   hour: { runs: 0, onNode: 0, fellBack: 0, medianWait: null }, error: null, ...o,
 })
 
@@ -63,8 +63,21 @@ test('a run past its long guess is taken to keep its tokens for a while, so the 
 
 test('a waiting check that may go to the node starts now when a slot is free', () => {
   const spans = withEta(view([live('running', 'npm test', { tokens: 7 }), live('waiting', 'npm test', { node: true })],
-    { remote: { host: 'wsl', slots: 2, down: false, load: null, cores: 12 } }), [logged('proj', 'npm test', 100)])
+    { nodes: [{ host: 'wsl', slots: 2, down: false, load: null, cores: 12 }] }), [logged('proj', 'npm test', 100)])
   assert.equal(spans[1].eta?.lo, 0)
+})
+
+test('node slots pool across the nodes that answer: a waiting check takes whichever frees first on any of them', () => {
+  const runs = [logged('proj', 'npm test', 100), logged('proj', 'npm test', 100)]
+  const busy = [live('running', 'npm test', { tokens: 9 }), live('running', 'npm test', { where: 'wsl' })]
+  const waits = [live('waiting', 'npm test', { node: true, queued: NOW - 30_000 }), live('waiting', 'npm test', { node: true, queued: NOW - 20_000 })]
+  const two = [{ host: 'wsl', slots: 1, down: false, load: null, cores: 12 }, { host: 'desk', slots: 1, down: false, load: null, cores: 8 }]
+  // wsl is full until its run ends in 40 s; desk is free now, so the first waits for nothing and the second for wsl
+  const pooled = withEta(view([...busy, ...waits], { nodes: two }), runs)
+  assert.deepEqual([pooled[2].eta?.lo, pooled[3].eta?.lo], [0, 40])
+  // with desk down, both wait behind wsl's one slot
+  const one = withEta(view([...busy, ...waits], { nodes: [two[0], { ...two[1], down: true }] }), runs)
+  assert.deepEqual([one[2].eta?.lo, one[3].eta?.lo], [40, 40])
 })
 
 test('the real run log gives most queued commands a guess', () => {

@@ -22,6 +22,7 @@ const LiveTip = ({ x, s }: { x: Ctx; s: Span }) => (
 import { MachineMetrics } from './machines'
 
 const WINDOW = 15 * 60_000
+const GAP = 16
 
 /** One bar split into slots: each run fills as many as it holds, with its icon and name. */
 function Slots({ x, total, runs, width, label, why, onMenu }: { x: Ctx; total: number; runs: Span[]; width: (s: Span) => number; label: string; why: string; onMenu: OnMenu }) {
@@ -182,6 +183,7 @@ export function Dashboard({ c, t, s, metrics, range, onRange, paused, onPause, c
   say: (msg: string) => void
 }) {
   const [hoverT, setHoverT] = useState<number | null>(null)
+  const [gridW, setGridW] = useState(0)
   const [menu, setMenu] = useState<{ s: Span; at: Point } | null>(null)
   const onMenu: OnMenu = (run, at) => setMenu({ s: run, at })
   const menuItems = (run: Span): MenuItem[] => [
@@ -191,14 +193,17 @@ export function Dashboard({ c, t, s, metrics, range, onRange, paused, onPause, c
     { icon: 'Copy', label: t('menu.copy'), onPress: () => copyText(run.cmd).then(() => say(t('menu.copied')), () => say(t('menu.copyFailed'))) },
   ]
   const x: Ctx = { c, t, dark: luminance(c.surface0) < 0.2, now: s.now }
-  const { mac, remote, spans, hour } = s
+  const { mac, nodes, spans, hour } = s
   const sit = situation(s)
   const running = spans.filter(r => r.state === 'running')
   const waiting = spans.filter(r => r.state === 'waiting').sort((a, b) => a.queued - b.queued)
   const here = running.filter(r => r.where === 'local')
-  const onNode = remote ? running.filter(r => r.where === remote.host) : []
-  const macM = metrics?.machines.find(m => m.id === 'mac')
-  const nodeM = metrics?.machines.find(m => m.id === 'node')
+  const metricsOf = (id: string) => metrics?.machines.find(m => m.id === id)
+  // A balanced grid: as many ~360 px columns as fit, rows filled evenly (4 machines → 2 × 2, 5 → 3 + 2).
+  const count = Math.max(1, (mac ? 1 : 0) + nodes.length)
+  const fit = compact ? 1 : Math.max(1, Math.min(count, Math.floor((gridW + GAP) / (360 + GAP))))
+  const cols = Math.ceil(count / Math.ceil(count / fit))
+  const cell = gridW ? Math.floor((gridW - GAP * (cols - 1)) / cols) : '100%' as const
   const health = (m: Machine | undefined): Tone => {
     const last = m?.history[m.history.length - 1]
     if (!last) return 'good'
@@ -208,6 +213,13 @@ export function Dashboard({ c, t, s, metrics, range, onRange, paused, onPause, c
   }
   const toneLabel = (tone: Tone) => t(tone === 'good' ? 'machine.free' : tone === 'warn' ? 'machine.busy' : 'machine.over')
   const from = t('range.ago', { r: t(`range.${range}`) })
+  const machinePanel = (key: string, icon: string, title: string, pill: ReactNode, m: Machine | undefined, slots: ReactNode) => (
+    <View key={key} style={{ width: cell }}>
+      <Panel x={x} flex icon={icon} title={<Title x={x}>{title}</Title>} right={pill}>
+        {m ? <MachineMetrics x={x} m={m} hoverT={hoverT} onHover={setHoverT} from={from}>{slots}</MachineMetrics> : slots}
+      </Panel>
+    </View>
+  )
 
   return (
     <View style={{ gap: 20, maxWidth: 1180, width: '100%', alignSelf: 'center' }}>
@@ -217,13 +229,13 @@ export function Dashboard({ c, t, s, metrics, range, onRange, paused, onPause, c
         <View style={{ flex: compact ? undefined : 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <Icon name={TONE_ICON[sit.tone]} size={22} color={toneColor(c, sit.tone)} />
           <Text style={{ flexShrink: 1, color: c.foreground, fontSize: compact ? 17 : 20, fontWeight: '600', letterSpacing: -0.3, ...NUM }}>
-            {t(`headline.${sit.key}`, { waiting: sit.waiting, free: sit.free, running: sit.running, oldest: dur(x, sit.oldest) })}
+            {t(`headline.${sit.key}`, { waiting: sit.waiting, free: sit.free, running: sit.running, oldest: dur(x, sit.oldest), host: sit.down })}
           </Text>
           {sit.key === 'nodeIdle' ? <Why x={x} text={t('why.nodeIdle')} below /> : null}
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
           {hour.medianWait != null ? <Fact x={x} icon="Hourglass" text={t('fact.median', { d: dur(x, hour.medianWait) })} /> : null}
-          {remote && hour.runs ? <Fact x={x} icon="Laptop" text={t('fact.node', { pct: Math.round((hour.onNode / hour.runs) * 100) })} /> : null}
+          {nodes.length && hour.runs ? <Fact x={x} icon="Server" text={t('fact.node', { pct: Math.round((hour.onNode / hour.runs) * 100) })} /> : null}
           <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{t('fact.last')}</Text>
         </View>
       </View>
@@ -242,27 +254,24 @@ export function Dashboard({ c, t, s, metrics, range, onRange, paused, onPause, c
         </View> : null}
       </View>
 
-      <View style={{ flexDirection: compact ? 'column' : 'row', gap: 16 }}>
-        {mac ? (
-          <Panel x={x} flex icon="Monitor" title={<Title x={x}>{t('machine.mac')}</Title>} right={<Pill x={x} tone={health(macM)} label={toneLabel(health(macM))} />}>
-            {macM ? (
-              <MachineMetrics x={x} m={macM} hoverT={hoverT} onHover={setHoverT} from={from}>
-                <Slots x={x} total={mac.tokens} runs={here} width={r => r.tokens ?? 1} label={t('slots.used', { used: mac.used, total: mac.tokens })} why={t('why.slotsMac')} onMenu={onMenu} />
-              </MachineMetrics>
-            ) : <Slots x={x} total={mac.tokens} runs={here} width={r => r.tokens ?? 1} label={t('slots.used', { used: mac.used, total: mac.tokens })} why={t('why.slotsMac')} onMenu={onMenu} />}
-          </Panel>
-        ) : null}
-        {remote ? (
-          <Panel x={x} flex icon="Laptop" title={<Title x={x}>{t('machine.node', { host: remote.host })}</Title>}
-            right={<Pill x={x} tone={remote.down || nodeM?.online === false ? 'bad' : health(nodeM)} label={remote.down || nodeM?.online === false ? t('machine.down') : toneLabel(health(nodeM))} />}>
-            {nodeM ? (
-              <MachineMetrics x={x} m={nodeM} hoverT={hoverT} onHover={setHoverT} from={from}>
-                <Slots x={x} total={remote.slots} runs={onNode} width={() => 1} label={t('slots.used', { used: onNode.length, total: remote.slots })} why={t('why.slotsNode')} onMenu={onMenu} />
-              </MachineMetrics>
-            ) : <Slots x={x} total={remote.slots} runs={onNode} width={() => 1} label={t('slots.used', { used: onNode.length, total: remote.slots })} why={t('why.slotsNode')} onMenu={onMenu} />}
-          </Panel>
-        ) : null}
+      <View onLayout={e => setGridW(e.nativeEvent.layout.width)} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: GAP }}>
+        {mac ? machinePanel('mac', 'Monitor', t('machine.mac'), <Pill x={x} tone={health(metricsOf('mac'))} label={toneLabel(health(metricsOf('mac')))} />, metricsOf('mac'),
+          <Slots x={x} total={mac.tokens} runs={here} width={r => r.tokens ?? 1} label={t('slots.used', { used: mac.used, total: mac.tokens })} why={t('why.slotsMac')} onMenu={onMenu} />) : null}
+        {nodes.map(n => {
+          const m = metricsOf(n.host)
+          const on = running.filter(r => r.where === n.host)
+          const down = n.down || m?.online === false
+          return machinePanel(n.host, 'Server', n.host, <Pill x={x} tone={down ? 'bad' : health(m)} label={down ? t('machine.down') : toneLabel(health(m))} />, m,
+            <Slots x={x} total={n.slots} runs={on} width={() => 1} label={t('slots.used', { used: on.length, total: n.slots })} why={t('why.slotsNode')} onMenu={onMenu} />)
+        })}
       </View>
+      {nodes.length === 0 ? (
+        <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, borderWidth: 1, borderStyle: 'dashed', borderColor: c.border }}>
+          <Icon name="Server" size={15} color={c.foregroundMuted} />
+          <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>{t('machine.none')}</Text>
+          <Why x={x} text={t('why.addNode')} />
+        </View>
+      ) : null}
 
       <Queue x={x} waiting={waiting} compact={compact} onMenu={onMenu} />
       <ContextMenu x={x} at={menu?.at ?? null} title={menu ? `${t(`kind.${menu.s.kind}`)} · ${project(menu.s.cwd)}` : undefined}
@@ -270,7 +279,7 @@ export function Dashboard({ c, t, s, metrics, range, onRange, paused, onPause, c
 
       <Timeline x={x} lanes={[
         { icon: 'Monitor', name: t('machine.mac'), spans: spans.filter(r => r.where === 'local') },
-        ...(remote ? [{ icon: 'Laptop', name: t('machine.node', { host: remote.host }), spans: spans.filter(r => r.where === remote.host) }] : []),
+        ...nodes.map(n => ({ icon: 'Server', name: n.host, spans: spans.filter(r => r.where === n.host) })),
       ]} />
     </View>
   )

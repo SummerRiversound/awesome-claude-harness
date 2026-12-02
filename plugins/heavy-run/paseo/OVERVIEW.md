@@ -4,39 +4,41 @@ Shows how the Claude Code sessions on this machine share its CPU through the hea
 
 ## How it works
 
-The daemon side samples this Mac and the node every five seconds and keeps an hour, whether or not the screen is open; the node is read over one kept-open ssh connection (about 50 ms a read).
+The daemon side samples this Mac and every node every five seconds and keeps an hour, whether or not the screen is open. Each node is read over its own kept-open ssh connection (about 50 ms a read), on its own, so a slow or unreachable node delays none of the others.
 
 The daemon side runs `heavy-run --status --json` and reads the run log heavy-run keeps in `~/.cache/heavy-run/runs.jsonl`, every five seconds while the screen or the sidebar row is visible.
 
 ## Setup
 
-Needs the heavy-run Claude Code plugin from awesome-claude-harness on the daemon machine (macOS or Linux). A remote node shows when `~/.config/heavy-run/remote` names one.
+Needs the heavy-run Claude Code plugin from awesome-claude-harness on the daemon machine (macOS or Linux).
+
+Nodes are the other computers heavy-run sends big checks to, any number of them: a desktop and two laptops can all be attached. They are listed in `~/.config/heavy-run/nodes` (`HEAVY_NODES` points elsewhere), one per line as `<ssh host> [slots=N] [workers=N]`; `heavy-run --add-node <ssh host>` adds one. The plugin reads that file again every five seconds, so a node added or removed shows without a restart.
 
 ## What it shows
 
 In the app's language (English or Korean). Hover a bar or slot (tap, on touch) for its project, command, wait, run time and result.
 
-- One sentence on top saying what matters now, such as runs waiting while node slots sit free.
-- Four numbers: running, waiting, the typical wait and the share of runs on the node over the last hour.
-- A card per machine, side by side for this Mac and the node: CPU, memory, swap and disk now (tap one for per-core bars, the memory breakdown, swap or the volume), the check slots filled by the runs holding them, and CPU and memory over 3 minutes, 15 minutes or an hour. Pointing at one chart moves a crosshair through all of them with the values at that moment.
-- The queue in order, each run's wait as a bar, and when it should start: a likely-to-long range from how long the runs ahead of it usually take (the same command in that project, else the same kind there, else the same kind anywhere) and from which node slots and tokens free first. A running slot shows its time left the same way; hover for what the guess rests on.
+- One sentence on top saying what matters now, such as runs waiting while node slots sit free, or which node is not answering.
+- Four numbers: running, waiting, the typical wait and the share of runs on the nodes over the last hour.
+- A card per machine, this Mac first and then each node by its ssh host, in a grid that wraps (one column on a phone): CPU, memory, swap and disk now (tap one for per-core bars, the memory breakdown, swap or the volume), the check slots filled by the runs holding them, and CPU and memory over 3 minutes, 15 minutes or an hour. Pointing at one chart moves a crosshair through all of them with the values at that moment.
+- The queue in order, each run's wait as a bar, and when it should start: a likely-to-long range from how long the runs ahead of it usually take (the same command in that project, else the same kind there, else the same kind anywhere) and from which tokens and node slots free first, the slots of every node that answers counted as one pool. A running slot shows its time left the same way; hover for what the guess rests on.
 - The last fifteen minutes per machine: a dotted line for each run's wait, then a bar for its run, red-edged when it failed.
 - Right-click or hold a waiting run in the queue (or its ⋯ button) to cancel it, or a running slot to stop it; both ask twice. The plugin checks again at that moment that the process is still that run, is yours and is a heavy-run wrapper before it sends anything.
 
 The Runs tab reads the whole run log (up to a week) every 30 seconds while it is open:
 
-- Filters by machine, kind, result and project, and a search over the command, project and note; every chart and list follows them.
-- Runs per time slot split into this Mac and the node, the wait p50 and p90, and failures, with one crosshair across the three charts.
+- Filters by machine (this Mac or any node), kind, result and project, and a search over the command, project and note; every chart and list follows them.
+- Runs per time slot split by machine (this Mac in grey, each node in its own colour in the node file's order), the wait p50 and p90, and failures, with one crosshair across the three charts.
 - Run time and wait per kind and per project (sortable), and the longest waits.
 - Every run in a sortable table; press one for its full logged command, folder, note and timings, and copy the command.
 
 The ten-minute history is kept by the daemon from the polls, so it starts empty after a restart.
 
-The Processes tab shows the processes of this Mac or the node, read every five seconds while the tab is open:
+The Processes tab shows the processes of this Mac or of one node (picked by its ssh host), read every five seconds while the tab is open:
 
 - Who is using the CPU and the memory, as two bars split by Paseo agent (the `PASEO_AGENT_ID` in a process's environment or its parent's; only that id is read), heavy-run run (its kind and project, and the agent that started it), Paseo, the OS and the rest. Hover a part for its top processes; press it to filter the table.
 - The processes: sortable columns, search by name, command or PID, filter chips, 50 rows at a time.
 - A process's menu (press, right-click or long-press): what it is (its owner, whether it is starting up, bursting, busy all along or holding memory, and whether it has left its agent's tree), stop with TERM, and force stop with KILL once TERM was ignored. Each asks to confirm; Paseo itself, the system and other users' processes cannot be stopped. The daemon checks again, at that moment, that the PID is still the same process.
 - A run whose heavy-run wrapper has exited but whose test or build processes are still running shows as left over, with one button that stops them.
 
-It reads local files and runs heavy-run and `ps` (and `lsof` for a few processes) only; it sends nothing anywhere, and signals only a run you cancel or stop or a process you stop. Checking the node opens one ssh connection to it, which also carries the stop signals you confirm.
+It reads local files and runs heavy-run and `ps` (and `lsof` for a few processes) only; it sends nothing anywhere, and signals only a run you cancel or stop or a process you stop. Checking a node opens one ssh connection to it, which also carries the stop signals you confirm; it only connects to hosts in the node file.

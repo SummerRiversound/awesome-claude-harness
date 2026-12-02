@@ -20,7 +20,8 @@ export const sample = z.object({
 })
 
 export const machine = z.object({
-  id: z.enum(['mac', 'node']),
+  /** 'mac', or the node's ssh host. */
+  id: z.string(),
   host: z.string(),
   online: z.boolean(),
   model: z.string().nullable(),

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { act, type Sys } from '../server/runs'
-import { filterRuns, NO_FILTER, percentile, resultOf, summarize, toRuns } from '../shared/runs'
+import { filterRuns, hostOrder, NO_FILTER, percentile, resultOf, summarize, toRuns } from '../shared/runs'
 import { parseRuns } from '../shared/status'
 
 // Cut from a real ~/.cache/heavy-run/runs.jsonl: real times, hosts and exit codes; generic commands and projects.
@@ -13,13 +13,18 @@ const now = Date.parse('2026-12-02T15:00:00')
 test('the log becomes runs, newest first, with machine and result', () => {
   assert.equal(all.length, 214)
   assert.ok(all.every((r, i) => i === 0 || all[i - 1].queued >= r.queued))
-  assert.equal(all.filter(r => r.machine === 'node').length, 5)
-  assert.ok(all.filter(r => r.machine === 'node').every(r => r.host === 'wsl'))
+  assert.deepEqual([...new Set(all.map(r => r.host))].sort(), ['local', 'wsl'])
+  assert.equal(all.filter(r => r.host === 'wsl').length, 5)
   assert.equal(all.filter(r => r.result === 'failed').length, 14)
   const r = all.find(x => x.wait > 0)!
   assert.equal(r.start - r.queued, r.wait * 1000)
   assert.equal(r.end - r.start, r.ran * 1000)
   assert.equal(new Set(all.map(x => x.id)).size, all.length)
+})
+
+test('hosts take colours in a fixed order: this Mac, the configured nodes, then hosts only the log still names', () => {
+  assert.deepEqual(hostOrder(['desk', 'wsl'], all), ['local', 'desk', 'wsl'])
+  assert.deepEqual(hostOrder([], all), ['local', 'wsl'])
 })
 
 test('a range keeps runs queued since its start', () => {
@@ -46,15 +51,16 @@ test('buckets cover the range on round times and count every run once', () => {
     assert.equal(s.buckets.length, n, range)
     assert.ok(s.buckets.every((b, i) => b.t % size === 0 && (i === 0 || b.t - s.buckets[i - 1].t === size)), range)
     assert.ok(s.buckets[n - 1].t <= now && now < s.buckets[n - 1].t + size, range)
-    const counted = s.buckets.reduce((a, b) => a + b.mac + b.node, 0)
+    const counted = s.buckets.reduce((a, b) => a + Object.values(b.hosts).reduce((n, v) => n + v, 0), 0)
     assert.equal(counted, s.buckets.reduce((a, b) => a + b.ok + b.failed + b.stopped, 0), range)
     assert.ok(counted <= runs.length && counted >= runs.length - 1, range) // a run in the partial first bucket may fall outside
   }
   const day = summarize(all, '24h', now)
-  assert.equal(day.buckets.reduce((a, b) => a + b.node, 0), 5)
+  assert.equal(day.buckets.reduce((a, b) => a + (b.hosts.wsl ?? 0), 0), 5)
+  assert.equal(day.overall.onNode, 5)
   const waited = day.buckets.find(b => b.waitP90 != null)!
   assert.ok(waited.waitP90! >= waited.waitP50!)
-  assert.ok(day.buckets.some(b => b.mac + b.node === 0 && b.waitP50 === null))
+  assert.ok(day.buckets.some(b => Object.keys(b.hosts).length === 0 && b.waitP50 === null))
 })
 
 test('totals per kind and project add up and sort by run time; top waits are the longest', () => {
@@ -70,7 +76,8 @@ test('totals per kind and project add up and sort by run time; top waits are the
 
 test('filters combine, an empty filter means any, and search reads command, project and note', () => {
   assert.equal(filterRuns(all, NO_FILTER).length, 214)
-  assert.equal(filterRuns(all, { ...NO_FILTER, machine: ['node'] }).length, 5)
+  assert.equal(filterRuns(all, { ...NO_FILTER, machine: ['wsl'] }).length, 5)
+  assert.equal(filterRuns(all, { ...NO_FILTER, machine: ['local', 'wsl'] }).length, 214)
   const failedTests = filterRuns(all, { ...NO_FILTER, kind: ['test'], result: ['failed'] })
   assert.ok(failedTests.every(r => r.kind === 'test' && r.result === 'failed'))
   assert.equal(filterRuns(all, { ...NO_FILTER, project: 'project-e' }).length, 17)
@@ -125,7 +132,7 @@ test('stop takes down the wrapper’s own process group, but never a caller’s 
   assert.deepEqual(await act('stop', target, leader.sys), { outcome: 'stopped', pid: 42303 })
   assert.deepEqual(leader.killed, [[-42303, 'SIGTERM']])
 
-  const member = fake({ '/c/remote0.lock': { ...LOCK, tokens: 0 } }, PS.replace(' 42303 ', ' 40000 '))
+  const member = fake({ '/c/remote-wsl-0.lock': { ...LOCK, tokens: 0, host: 'wsl' } }, PS.replace(' 42303 ', ' 40000 '))
   assert.equal((await act('stop', target, member.sys)).outcome, 'stopped')
   assert.deepEqual(member.killed, [[42303, 'SIGTERM']])
 

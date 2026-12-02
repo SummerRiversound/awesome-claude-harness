@@ -7,4 +7,4 @@ tok5.lock {"pid": 68554, "cwd": "/Users/me/src/src/web-app/.claude/worktrees/148
 tok6.lock {"pid": 65358, "cwd": "/Users/me/src/src/web-app/.claude/worktrees/14822-length-limits", "cmd": "bash /private/tmp/claude-501/-Users-me-src-web-app--claude-worktrees-14822-length-limits/6e973e06-4ac0-4da2-a266-ae85f49171b1/scratchpad/rr-pr", "tokens": 3, "since": "14:39:01"}
 tok7.lock {"pid": 80865, "cwd": "/Users/me/.paseo/worktrees/1kmhyq06/wt-1", "cmd": "git commit -q -m fix: trim names", "tokens": 1, "since": "14:30:46"}
 tok8.lock {"pid": 46366, "cwd": "/Users/me/src/src/web-app/.claude/worktrees/14822-length-limits", "cmd": "npx vitest run src/components/DuplicateModal.test.tsx src/pages/collections/components/__tests__/KnowledgeDetail.test.tsx src/pages/knowledge/components/Knowled", "tokens": 1, "since": "14:39:31"}
-remote0.lock {"pid": 46223, "cwd": "/Users/me/src/src/web-app", "cmd": "npx vitest related --run src/utils/cn.ts", "tokens": 0, "since": "14:39:31"}
+remote-wsl-0.lock {"pid": 46223, "cwd": "/Users/me/src/src/web-app", "cmd": "npx vitest related --run src/utils/cn.ts", "tokens": 0, "since": "14:39:31", "host": "wsl"}

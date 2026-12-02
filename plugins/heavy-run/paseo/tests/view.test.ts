@@ -34,7 +34,7 @@ test('the timeline keeps runs that ended in the window and adds what runs and wa
     ({ start, host: 'local', tokens: 3, waited, ran, code: 0, cmd: 'npm run type-check', cwd: 'a', note: null })
   const spans = toSpans(
     [run('2026-12-02T11:30:00', 60, 60), run('2026-12-02T11:50:00', 120, 60)],
-    { holders: [{ pid: 41, held: 3, cmd: 'npx vitest run', since: '11:58:00' }], waiting: [{ pid: 42, tokens: 1, cmd: 'git push', since: '11:59:00' }], node: [{ cmd: 'npx tsc', since: '11:57:00' }], host: 'wsl' },
+    { holders: [{ pid: 41, held: 3, cmd: 'npx vitest run', since: '11:58:00' }], waiting: [{ pid: 42, tokens: 1, cmd: 'git push', since: '11:59:00' }], node: [{ cmd: 'npx tsc', since: '11:57:00', host: 'wsl' }] },
     now,
   )
   assert.deepEqual(spans.map(s => [s.state, s.where, s.kind]), [
@@ -47,7 +47,7 @@ test('the timeline keeps runs that ended in the window and adds what runs and wa
 
 const view = (over: Partial<StatusView>): StatusView => ({
   now: 1_000_000, mac: { cores: 10, tokens: 9, used: 0, load: 2, memFree: 50 },
-  remote: { host: 'wsl', slots: 3, down: false, load: 1, cores: 12 },
+  nodes: [{ host: 'wsl', slots: 3, down: false, load: 1, cores: 12 }],
   spans: [], hour: { runs: 0, onNode: 0, fellBack: 0, medianWait: null }, error: null, ...over,
 })
 const live = (state: Span['state'], where: string, queued = 0): Span =>
@@ -60,7 +60,17 @@ test('the headline names the most pressing state first', () => {
   assert.deepEqual([stuck.key, stuck.tone, stuck.waiting, stuck.free, stuck.oldest], ['nodeIdle', 'warn', 2, 3, 600])
   const full = [live('running', 'wsl'), live('running', 'wsl'), live('running', 'wsl'), live('waiting', 'queue')]
   assert.equal(situation(view({ spans: full })).key, 'busy')
-  assert.equal(situation(view({ remote: { host: 'wsl', slots: 3, down: true, load: null, cores: null } })).key, 'nodeDown')
+  const down = situation(view({ nodes: [{ host: 'wsl', slots: 3, down: true, load: null, cores: null }] }))
+  assert.deepEqual([down.key, down.down], ['nodeDown', 'wsl'])
+})
+
+test('with two nodes and one down, free slots count only the one that answers and the headline names the other', () => {
+  const nodes = [{ host: 'wsl', slots: 4, down: false, load: 1, cores: 12 }, { host: 'desk', slots: 2, down: true, load: null, cores: null }]
+  const s = situation(view({ nodes, spans: [live('running', 'wsl'), live('waiting', 'queue')] }))
+  assert.deepEqual([s.key, s.tone, s.free, s.down], ['someDown', 'warn', 3, 'desk'])
+  const both = situation(view({ nodes: [nodes[0], { ...nodes[1], down: false }], spans: [live('running', 'wsl'), live('running', 'desk'), live('waiting', 'queue')] }))
+  assert.deepEqual([both.key, both.free], ['nodeIdle', 4])
+  assert.equal(situation(view({ nodes: nodes.map(n => ({ ...n, down: true })) })).down, 'wsl, desk')
 })
 
 test('durations pick the unit a person would say', () => {
