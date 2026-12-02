@@ -28,11 +28,11 @@ makes those commands share the cores instead.
    held the tokens.
    A shell script run as `bash <file>` holds no tokens when every heavy step in it calls its tool by
    name (`npx`, `npm`, `vitest`, `pytest`, `uv`, `tsc`, `eslint` and the like): the script starts at
-   once, and each of those calls queues on its own, small or big, and may go to the node, while its
+   once, and each of those calls queues on its own, small or big, and may go to a node, while its
    edits, commits and echoes never wait. A script that starts a heavy step by path or through a
    variable (`.venv/bin/python -m pytest`), pushes, or runs another script waits as one big run.
    A `git push` whose pre-push hook calls its checks the same way starts at once too, and the
-   hook's checks queue on their own (and may go to the node).
+   hook's checks queue on their own (and may go to a node).
 3. The run gets as many worker processes as tokens: it sets the caps vitest, pytest-xdist,
    cargo, make and gradle read, adds `--maxWorkers` or `--workers` for jest and Playwright, and
    sets `HEAVY_WORKERS` for anything else.
@@ -40,23 +40,27 @@ makes those commands share the cores instead.
    That includes anything started inside it with `&`. If the wrapper itself is killed, the
    command keeps its tokens until it exits, and so does anything it left running in the background.
 5. If free memory is low and other runs are going, a new run waits for memory too.
-6. Optional: a second machine you reach by ssh can take whole checks that only read the tree
-   (type check, full unit run, lint without fixes; `uv run pytest` and `uv run pyright` in a uv
-   project). Put `host=<ssh host>` (and optionally `slots=2`, `workers=N`) in
-   `~/.config/heavy-run/remote`. The working tree as it is, uncommitted edits included, goes over as
-   a git snapshot; `npm ci` or `uv sync` runs there when the lock file changed, once per repository
-   (its worktrees share it); the output streams back and the exit code is the check's. Ports this
-   machine's Docker containers publish are forwarded to the same ports on the node, so a test that
-   needs the local database reaches it there too. A check narrowed to a file takes a free token here
-   first and goes to the node only when it would otherwise wait; a repository whose install fails on
-   the node runs here for the next 30 minutes. Commands that write files (`--fix`, `-u`,
-   `--write`, coverage), commits and pushes, and e2e runs stay on this machine, and so does every
-   check when the node is off or fails to set up. A big check that has to wait takes whichever
-   frees first, a node slot or the tokens here; a node that did not answer is skipped for two
-   minutes. The node needs ssh, git, and Node.js or uv (plus Rust for a project with Rust extensions) on the
-   PATH of a login shell.
+6. Other machines you reach by ssh (a desktop, a spare laptop, a home server: as many as you have)
+   take checks too. Attach each one with `heavy-run --add-node <ssh host>`: it checks that the
+   machine answers without a password and has git, Node.js, uv, Rust and a C compiler, says what is
+   missing and for which checks, and writes a line to `~/.config/heavy-run/nodes`
+   (`<ssh host> slots=N [workers=N]`, slots defaulting to a third of its cores).
+   `heavy-run --remove-node <ssh host>` takes it off.
+   - What goes: whole checks that only read the tree (type check, full unit run, lint without
+     fixes; `uv run pytest` and `uv run pyright` in a uv project). The working tree as it is,
+     uncommitted edits included, goes over as a git snapshot; `npm ci` or `uv sync` runs there when
+     the lock file changed, once per repository (its worktrees share it); the output streams back
+     and the exit code is the check's. Ports this machine's Docker containers publish are forwarded
+     to the same ports on the node, so a test that needs the local database reaches it there too.
+   - Where it goes: a free slot on the node with the largest share of its slots free. A whole
+     check takes a node slot before the tokens here; a check narrowed to a file takes a free token
+     here first and a node slot only when it would otherwise wait. A node that does not answer is
+     skipped for two minutes, and a repository whose install fails on a node runs elsewhere for
+     30 minutes; either way the check tries the next node, then the tokens here.
+   - What stays here: commands that write files (`--fix`, `-u`, `--write`, coverage), commits and
+     pushes, e2e runs, and everything when no node is free.
 7. Every run appends one line to `~/.cache/heavy-run/runs.jsonl`: where it ran, seconds waited and
-   run, exit code, and why it stayed here. `heavy-run --status --json` adds the node (host, slots,
+   run, exit code, and why it stayed here. `heavy-run --status --json` adds each node (host, slots,
    its runs, down or not, load) and the log's path, for a dashboard.
 
 Counting shares instead of measuring idle CPU is deliberate. Two sessions that both see six idle
