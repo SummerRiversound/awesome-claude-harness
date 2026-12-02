@@ -21,7 +21,15 @@ In the app's language (English or Korean). Hover a bar or slot (tap, on touch) f
 - A card per machine, side by side for this Mac and the node: CPU, memory, swap and disk now (tap one for per-core bars, the memory breakdown, swap or the volume), the check slots filled by the runs holding them, and CPU and memory over 3 minutes, 15 minutes or an hour. Pointing at one chart moves a crosshair through all of them with the values at that moment.
 - The queue in order, each run's wait as a bar.
 - The last fifteen minutes per machine: a dotted line for each run's wait, then a bar for its run, red-edged when it failed.
+- Right-click or hold a waiting run in the queue (or its ⋯ button) to cancel it, or a running slot to stop it; both ask twice. The plugin checks again at that moment that the process is still that run, is yours and is a heavy-run wrapper before it sends anything.
+
+The Runs tab reads the whole run log (up to a week) every 30 seconds while it is open:
+
+- Filters by machine, kind, result and project, and a search over the command, project and note; every chart and list follows them.
+- Runs per time slot split into this Mac and the node, the wait p50 and p90, and failures, with one crosshair across the three charts.
+- Run time and wait per kind and per project (sortable), and the longest waits.
+- Every run in a sortable table; press one for its full logged command, folder, note and timings, and copy the command.
 
 The ten-minute history is kept by the daemon from the polls, so it starts empty after a restart.
 
-It reads local files and runs heavy-run only; it sends nothing anywhere. Checking the node's load opens one ssh connection to it.
+It reads local files and runs heavy-run only; it sends nothing anywhere, and signals only a run you cancel or stop. Checking the node's load opens one ssh connection to it.

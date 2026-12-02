@@ -1,19 +1,30 @@
-import { Icon } from '@getpaseo/plugin/client/ui'
+import { copyText, Icon } from '@getpaseo/plugin/client/ui'
 import { type ReactNode, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import type { Machine, MetricsView, Range } from '../shared/metrics'
 import type { Span, StatusView } from '../shared/status'
 import { packRows, pct, situation } from '../shared/view'
 import {
-  type Colors, type Ctx, KINDS, NUM, Panel, Pill, RunTip, type T, TONE_ICON, Tip, type Tone, Title, Why, KindBadge,
+  type Colors, ContextMenu, type Ctx, KINDS, type MenuItem, NUM, Panel, Pill, type Point, pointOf, RunTip, type T, TONE_ICON, Tip, type Tone, Title, Why, KindBadge,
   dur, inkOn, kindColor, KIND_ICON, level, luminance, project, Segmented, toneColor,
 } from './kit'
+
+/** Opens the run's context menu at a point. */
+type OnMenu = (s: Span, at: Point) => void
+
+/** A run's tooltip, with the menu hint when it has one. */
+const LiveTip = ({ x, s }: { x: Ctx; s: Span }) => (
+  <>
+    <RunTip x={x} s={s} />
+    {s.pid != null ? <Text style={{ color: x.c.foregroundMuted, fontSize: 11 }}>{x.t('menu.hint')}</Text> : null}
+  </>
+)
 import { MachineMetrics } from './machines'
 
 const WINDOW = 15 * 60_000
 
 /** One bar split into slots: each run fills as many as it holds, with its icon and name. */
-function Slots({ x, total, runs, width, label, why }: { x: Ctx; total: number; runs: Span[]; width: (s: Span) => number; label: string; why: string }) {
+function Slots({ x, total, runs, width, label, why, onMenu }: { x: Ctx; total: number; runs: Span[]; width: (s: Span) => number; label: string; why: string; onMenu: OnMenu }) {
   const used = runs.reduce((n, s) => n + width(s), 0)
   return (
     <View style={{ gap: 8 }}>
@@ -25,7 +36,7 @@ function Slots({ x, total, runs, width, label, why }: { x: Ctx; total: number; r
         {runs.map((s, i) => {
           const bg = kindColor(x, s.kind)
           return (
-            <Tip key={i} x={x} content={<RunTip x={x} s={s} />} style={{ flex: width(s) }}>
+            <Tip key={i} x={x} content={<LiveTip x={x} s={s} />} style={{ flex: width(s) }} onMenu={at => onMenu(s, at)}>
               <View style={{ height: 32, borderRadius: 7, backgroundColor: bg, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, overflow: 'hidden' }}>
                 <Icon name={KIND_ICON[s.kind]} size={14} color={inkOn(bg)} />
                 {width(s) > 1 || total <= 4 ? <Text numberOfLines={1} style={{ flex: 1, color: inkOn(bg), fontSize: 12, fontWeight: '600' }}>{x.t(`kind.${s.kind}`)}</Text> : null}
@@ -43,7 +54,7 @@ function Slots({ x, total, runs, width, label, why }: { x: Ctx; total: number; r
   )
 }
 
-function Queue({ x, waiting, compact }: { x: Ctx; waiting: Span[]; compact: boolean }) {
+function Queue({ x, waiting, compact, onMenu }: { x: Ctx; waiting: Span[]; compact: boolean; onMenu: OnMenu }) {
   const shown = waiting.slice(0, 8)
   const max = Math.max(60, ...shown.map(s => (x.now - s.queued) / 1000))
   return (
@@ -56,7 +67,7 @@ function Queue({ x, waiting, compact }: { x: Ctx; waiting: Span[]; compact: bool
           {shown.map((s, i) => {
             const sec = (x.now - s.queued) / 1000
             return (
-              <Tip key={i} x={x} content={<RunTip x={x} s={s} />}>
+              <Tip key={i} x={x} content={<LiveTip x={x} s={s} />} onMenu={at => onMenu(s, at)}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                   <KindBadge x={x} kind={s.kind} />
                   <View style={{ width: compact ? '40%' : 260, flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
@@ -67,6 +78,9 @@ function Queue({ x, waiting, compact }: { x: Ctx; waiting: Span[]; compact: bool
                     <View style={{ width: pct(sec, max), height: 6, borderRadius: 3, backgroundColor: kindColor(x, s.kind) }} />
                   </View>
                   <Text style={{ width: 52, color: x.c.foreground, fontSize: 12, textAlign: 'right', ...NUM }}>{dur(x, sec)}</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel={x.t('menu.open')} hitSlop={6} onPress={e => onMenu(s, pointOf(e))}>
+                    <Icon name="Ellipsis" size={16} color={x.c.foregroundMuted} />
+                  </Pressable>
                 </View>
               </Tip>
             )
@@ -153,11 +167,22 @@ function Fact({ x, icon, text }: { x: Ctx; icon: string; text: string }) {
   )
 }
 
-export function Dashboard({ c, t, s, metrics, range, onRange, paused, onPause, compact }: {
+export function Dashboard({ c, t, s, metrics, range, onRange, paused, onPause, compact, act, say }: {
   c: Colors; t: T; s: StatusView; metrics: MetricsView | undefined; range: Range; onRange: (r: Range) => void
   paused: boolean; onPause: () => void; compact: boolean
+  /** Cancels a waiting run or stops a running one; the server re-checks the pid first. */
+  act: (what: 'cancel' | 'stop', s: Span) => void
+  say: (msg: string) => void
 }) {
   const [hoverT, setHoverT] = useState<number | null>(null)
+  const [menu, setMenu] = useState<{ s: Span; at: Point } | null>(null)
+  const onMenu: OnMenu = (run, at) => setMenu({ s: run, at })
+  const menuItems = (run: Span): MenuItem[] => [
+    ...(run.pid != null && run.since != null ? [run.state === 'waiting'
+      ? { icon: 'CircleX', label: t('act.cancel'), confirm: t('act.cancelConfirm'), onPress: () => act('cancel', run) }
+      : { icon: 'Square', label: t('act.stop'), confirm: t('act.stopConfirm'), onPress: () => act('stop', run) }] : []),
+    { icon: 'Copy', label: t('menu.copy'), onPress: () => copyText(run.cmd).then(() => say(t('menu.copied')), () => say(t('menu.copyFailed'))) },
+  ]
   const x: Ctx = { c, t, dark: luminance(c.surface0) < 0.2, now: s.now }
   const { mac, remote, spans, hour } = s
   const sit = situation(s)
@@ -215,9 +240,9 @@ export function Dashboard({ c, t, s, metrics, range, onRange, paused, onPause, c
           <Panel x={x} flex icon="Monitor" title={<Title x={x}>{t('machine.mac')}</Title>} right={<Pill x={x} tone={health(macM)} label={toneLabel(health(macM))} />}>
             {macM ? (
               <MachineMetrics x={x} m={macM} hoverT={hoverT} onHover={setHoverT} from={from}>
-                <Slots x={x} total={mac.tokens} runs={here} width={r => r.tokens ?? 1} label={t('slots.used', { used: mac.used, total: mac.tokens })} why={t('why.slotsMac')} />
+                <Slots x={x} total={mac.tokens} runs={here} width={r => r.tokens ?? 1} label={t('slots.used', { used: mac.used, total: mac.tokens })} why={t('why.slotsMac')} onMenu={onMenu} />
               </MachineMetrics>
-            ) : <Slots x={x} total={mac.tokens} runs={here} width={r => r.tokens ?? 1} label={t('slots.used', { used: mac.used, total: mac.tokens })} why={t('why.slotsMac')} />}
+            ) : <Slots x={x} total={mac.tokens} runs={here} width={r => r.tokens ?? 1} label={t('slots.used', { used: mac.used, total: mac.tokens })} why={t('why.slotsMac')} onMenu={onMenu} />}
           </Panel>
         ) : null}
         {remote ? (
@@ -225,14 +250,16 @@ export function Dashboard({ c, t, s, metrics, range, onRange, paused, onPause, c
             right={<Pill x={x} tone={remote.down || nodeM?.online === false ? 'bad' : health(nodeM)} label={remote.down || nodeM?.online === false ? t('machine.down') : toneLabel(health(nodeM))} />}>
             {nodeM ? (
               <MachineMetrics x={x} m={nodeM} hoverT={hoverT} onHover={setHoverT} from={from}>
-                <Slots x={x} total={remote.slots} runs={onNode} width={() => 1} label={t('slots.used', { used: onNode.length, total: remote.slots })} why={t('why.slotsNode')} />
+                <Slots x={x} total={remote.slots} runs={onNode} width={() => 1} label={t('slots.used', { used: onNode.length, total: remote.slots })} why={t('why.slotsNode')} onMenu={onMenu} />
               </MachineMetrics>
-            ) : <Slots x={x} total={remote.slots} runs={onNode} width={() => 1} label={t('slots.used', { used: onNode.length, total: remote.slots })} why={t('why.slotsNode')} />}
+            ) : <Slots x={x} total={remote.slots} runs={onNode} width={() => 1} label={t('slots.used', { used: onNode.length, total: remote.slots })} why={t('why.slotsNode')} onMenu={onMenu} />}
           </Panel>
         ) : null}
       </View>
 
-      <Queue x={x} waiting={waiting} compact={compact} />
+      <Queue x={x} waiting={waiting} compact={compact} onMenu={onMenu} />
+      <ContextMenu x={x} at={menu?.at ?? null} title={menu ? `${t(`kind.${menu.s.kind}`)} · ${project(menu.s.cwd)}` : undefined}
+        items={menu ? menuItems(menu.s) : []} onClose={() => setMenu(null)} />
 
       <Timeline x={x} lanes={[
         { icon: 'Monitor', name: t('machine.mac'), spans: spans.filter(r => r.where === 'local') },

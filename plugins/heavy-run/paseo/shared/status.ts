@@ -14,6 +14,8 @@ export const span = z.object({
   state: z.enum(['done', 'running', 'waiting']),
   where: z.string(), // 'local' or the node's host; a waiting run has not been placed yet
   tokens: z.number().nullable(), code: z.number().nullable(), cmd: z.string(), cwd: z.string().nullable(), note: z.string().nullable(),
+  /** The wrapper's pid and its lock's `since`, for a running or waiting run (what a cancel or stop names). */
+  pid: z.number().nullable(), since: z.string().nullable(),
 })
 
 export const statusView = z.object({

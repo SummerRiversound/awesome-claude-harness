@@ -1,0 +1,214 @@
+{"start": "2026-12-02T11:15:47", "host": "local", "tokens": 1, "waited": 0.0, "ran": 10.3, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-a", "note": null}
+{"start": "2026-12-02T11:16:04", "host": "local", "tokens": 1, "waited": 0.0, "ran": 9.6, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-a", "note": null}
+{"start": "2026-12-02T11:17:07", "host": "local", "tokens": 1, "waited": 0.0, "ran": 13.8, "code": 0, "cmd": "timeout 600 npm test", "cwd": "project-a", "note": null}
+{"start": "2026-12-02T11:19:48", "host": "local", "tokens": 1, "waited": 0.0, "ran": 9.1, "code": 0, "cmd": "npx vitest related --run src/utils/format.ts", "cwd": "project-a", "note": null}
+{"start": "2026-12-02T11:29:19", "host": "local", "tokens": 1, "waited": 0.0, "ran": 7.6, "code": 0, "cmd": "npx vitest related --run src/utils/format.ts", "cwd": "project-b", "note": null}
+{"start": "2026-12-02T11:30:52", "host": "local", "tokens": 1, "waited": 0.0, "ran": 4.6, "code": 1, "cmd": "uv run pytest -q tests/unit", "cwd": "project-c", "note": null}
+{"start": "2026-12-02T11:31:03", "host": "local", "tokens": 1, "waited": 0.0, "ran": 2.7, "code": 1, "cmd": "uv run pytest -q tests/unit", "cwd": "project-c", "note": null}
+{"start": "2026-12-02T11:31:38", "host": "local", "tokens": 1, "waited": 0.0, "ran": 2.4, "code": 0, "cmd": "git commit -q -m \"fix: handle empty input\"", "cwd": "project-d", "note": null}
+{"start": "2026-12-02T11:32:52", "host": "local", "tokens": 1, "waited": 0.0, "ran": 11.7, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-e", "note": null}
+{"start": "2026-12-02T11:32:55", "host": "local", "tokens": 1, "waited": 0.0, "ran": 11.1, "code": 0, "cmd": "git rebase origin/main", "cwd": "project-f", "note": null}
+{"start": "2026-12-02T11:33:12", "host": "local", "tokens": 1, "waited": 0.0, "ran": 17.7, "code": 0, "cmd": "git rebase origin/main", "cwd": "project-g", "note": null}
+{"start": "2026-12-02T11:33:40", "host": "local", "tokens": 1, "waited": 0.0, "ran": 3.8, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-h", "note": null}
+{"start": "2026-12-02T11:34:00", "host": "local", "tokens": 1, "waited": 0.0, "ran": 4.7, "code": 0, "cmd": "npx markdownlint-cli2 docs/guide.md", "cwd": "project-f", "note": null}
+{"start": "2026-12-02T11:33:53", "host": "local", "tokens": 1, "waited": 0.0, "ran": 56.5, "code": 0, "cmd": "npx vitest run src/lib/date.test.ts", "cwd": "project-e", "note": null}
+{"start": "2026-12-02T11:17:30", "host": "local", "tokens": 3, "waited": 1048.4, "ran": 79.7, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-d", "note": null}
+{"start": "2026-12-02T11:36:29", "host": "local", "tokens": 1, "waited": 0.0, "ran": 4.0, "code": 0, "cmd": "npx tsc --noEmit -p .", "cwd": "project-d", "note": null}
+{"start": "2026-12-02T11:36:39", "host": "local", "tokens": 1, "waited": 0.0, "ran": 5.0, "code": 0, "cmd": "npx vitest related --run src/utils/format.ts", "cwd": "project-d", "note": null}
+{"start": "2026-12-02T11:16:49", "host": "local", "tokens": 3, "waited": 1044.3, "ran": 403.2, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-d", "note": null}
+{"start": "2026-12-02T11:19:19", "host": "local", "tokens": 3, "waited": 1299.2, "ran": 1.7, "code": 0, "cmd": "npm run type-check > /tmp/tc.log 2>&1", "cwd": "project-i", "note": null}
+{"start": "2026-12-02T11:26:26", "host": "local", "tokens": 3, "waited": 874.0, "ran": 0.1, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-j", "note": null}
+{"start": "2026-12-02T11:26:29", "host": "local", "tokens": 3, "waited": 874.0, "ran": 17.3, "code": 0, "cmd": "timeout 600 npm test", "cwd": "project-j", "note": null}
+{"start": "2026-12-02T11:31:55", "host": "local", "tokens": 3, "waited": 565.4, "ran": 21.8, "code": 0, "cmd": "git push --force-with-lease origin feature/search", "cwd": "project-d", "note": null}
+{"start": "2026-12-02T11:32:20", "host": "local", "tokens": 3, "waited": 563.4, "ran": 21.4, "code": 0, "cmd": "npx tsc --noEmit -p .", "cwd": "project-k", "note": null}
+{"start": "2026-12-02T11:42:10", "host": "local", "tokens": 1, "waited": 0.0, "ran": 2.3, "code": 0, "cmd": "git commit -q -m \"fix: handle empty input\"", "cwd": "project-k", "note": null}
+{"start": "2026-12-02T11:32:23", "host": "local", "tokens": 3, "waited": 583.5, "ran": 57.3, "code": 0, "cmd": "git push -u origin fix/empty-input", "cwd": "project-l", "note": null}
+{"start": "2026-12-02T11:32:35", "host": "local", "tokens": 3, "waited": 629.6, "ran": 2.8, "code": 0, "cmd": "npx tsc --noEmit -p .", "cwd": "project-i", "note": null}
+{"start": "2026-12-02T11:45:15", "host": "local", "tokens": 1, "waited": 0.0, "ran": 2.3, "code": 0, "cmd": "timeout 600 npm test", "cwd": "project-m", "note": null}
+{"start": "2026-12-02T11:53:09", "host": "local", "tokens": 1, "waited": 0.0, "ran": 3.4, "code": 0, "cmd": "git push --force-with-lease origin feature/search", "cwd": "project-n", "note": null}
+{"start": "2026-12-02T11:32:49", "host": "local", "tokens": 3, "waited": 619.5, "ran": 965.9, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-o", "note": null}
+{"start": "2026-12-02T11:33:01", "host": "local", "tokens": 3, "waited": 1576.2, "ran": 52.7, "code": 0, "cmd": "git push -u origin fix/empty-input", "cwd": "project-p", "note": null}
+{"start": "2026-12-02T11:33:37", "host": "local", "tokens": 3, "waited": 1594.6, "ran": 25.9, "code": 0, "cmd": "npx eslint src/app.tsx", "cwd": "project-g", "note": null}
+{"start": "2026-12-02T11:33:50", "host": "local", "tokens": 3, "waited": 1608.1, "ran": 51.9, "code": 0, "cmd": "npx prettier --check src/app.tsx", "cwd": "project-h", "note": null}
+{"start": "2026-12-02T11:34:16", "host": "local", "tokens": 3, "waited": 1636.3, "ran": 9.9, "code": 0, "cmd": "timeout 600 npm test", "cwd": "project-f", "note": null}
+{"start": "2026-12-02T11:35:49", "host": "local", "tokens": 3, "waited": 1554.1, "ran": 3.4, "code": 0, "cmd": "git push -u origin fix/empty-input", "cwd": "project-e", "note": null}
+{"start": "2026-12-02T11:36:48", "host": "local", "tokens": 3, "waited": 1500.0, "ran": 3.0, "code": 0, "cmd": "git rebase origin/main", "cwd": "project-d", "note": null}
+{"start": "2026-12-02T11:36:54", "host": "local", "tokens": 3, "waited": 1498.0, "ran": 9.5, "code": 0, "cmd": "npx vitest related --run src/utils/format.ts", "cwd": "project-q", "note": null}
+{"start": "2026-12-02T11:41:36", "host": "local", "tokens": 3, "waited": 1225.3, "ran": 0.1, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-j", "note": null}
+{"start": "2026-12-02T12:01:59", "host": "local", "tokens": 1, "waited": 0.0, "ran": 11.9, "code": 0, "cmd": "git rebase origin/main", "cwd": "project-d", "note": null}
+{"start": "2026-12-02T11:41:49", "host": "local", "tokens": 3, "waited": 1213.3, "ran": 8.8, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-j", "note": null}
+{"start": "2026-12-02T11:41:55", "host": "local", "tokens": 3, "waited": 1217.3, "ran": 12.9, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-r", "note": null}
+{"start": "2026-12-02T11:42:03", "host": "local", "tokens": 3, "waited": 1223.2, "ran": 4.1, "code": 0, "cmd": "python3 scripts/build_index.py", "cwd": "project-d", "note": null}
+{"start": "2026-12-02T12:02:27", "host": "local", "tokens": 1, "waited": 0.0, "ran": 4.5, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-h", "note": null}
+{"start": "2026-12-02T12:02:37", "host": "local", "tokens": 1, "waited": 0.0, "ran": 2.9, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-h", "note": null}
+{"start": "2026-12-02T12:02:45", "host": "local", "tokens": 1, "waited": 0.0, "ran": 0.3, "code": 1, "cmd": "python3 scripts/build_index.py", "cwd": "project-s", "note": null}
+{"start": "2026-12-02T12:02:46", "host": "local", "tokens": 1, "waited": 0.0, "ran": 4.2, "code": 0, "cmd": "npx markdownlint-cli2 docs/guide.md", "cwd": "project-h", "note": null}
+{"start": "2026-12-02T12:02:50", "host": "local", "tokens": 1, "waited": 0.0, "ran": 6.3, "code": 0, "cmd": "uv run pyright", "cwd": "project-t", "note": null}
+{"start": "2026-12-02T11:42:23", "host": "local", "tokens": 3, "waited": 1209.2, "ran": 28.7, "code": 0, "cmd": "git commit -q -m \"fix: handle empty input\"", "cwd": "project-k", "note": null}
+{"start": "2026-12-02T12:03:00", "host": "local", "tokens": 1, "waited": 0.0, "ran": 5.9, "code": 0, "cmd": "npm run typecheck", "cwd": "project-t", "note": null}
+{"start": "2026-12-02T11:42:32", "host": "local", "tokens": 3, "waited": 1229.5, "ran": 4.7, "code": 0, "cmd": "python3 scripts/build_index.py", "cwd": "project-d", "note": null}
+{"start": "2026-12-02T11:43:20", "host": "local", "tokens": 3, "waited": 1187.4, "ran": 22.0, "code": 0, "cmd": "git rebase origin/main", "cwd": "project-u", "note": null}
+{"start": "2026-12-02T11:45:02", "host": "local", "tokens": 3, "waited": 1107.1, "ran": 33.8, "code": 0, "cmd": "npm run test:e2e -- e2e/login.spec.ts --workers=1", "cwd": "project-j", "note": null}
+{"start": "2026-12-02T11:48:32", "host": "local", "tokens": 3, "waited": 932.8, "ran": 4.0, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-d", "note": null}
+{"start": "2026-12-02T11:55:51", "host": "local", "tokens": 3, "waited": 499.7, "ran": 4.4, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-v", "note": null}
+{"start": "2026-12-02T11:59:24", "host": "local", "tokens": 3, "waited": 293.1, "ran": 3.2, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-o", "note": null}
+{"start": "2026-12-02T12:01:07", "host": "local", "tokens": 3, "waited": 194.7, "ran": 67.9, "code": 0, "cmd": "git rebase origin/main", "cwd": "project-g", "note": null}
+{"start": "2026-12-02T11:17:51", "host": "local", "tokens": 3, "waited": 1108.6, "ran": 1850.1, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-a", "note": null}
+{"start": "2026-12-02T12:02:03", "host": "local", "tokens": 3, "waited": 309.1, "ran": 52.8, "code": 0, "cmd": "git commit -q -m \"fix: handle empty input\"", "cwd": "project-e", "note": null}
+{"start": "2026-12-02T12:02:15", "host": "local", "tokens": 3, "waited": 351.3, "ran": 18.1, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-j", "note": null}
+{"start": "2026-12-02T12:08:38", "host": "local", "tokens": 1, "waited": 0.0, "ran": 0.7, "code": 1, "cmd": "npx tsc --noEmit -p .", "cwd": "project-w", "note": null}
+{"start": "2026-12-02T12:03:03", "host": "local", "tokens": 3, "waited": 323.1, "ran": 54.3, "code": 0, "cmd": "git push -u origin fix/empty-input", "cwd": "project-h", "note": null}
+{"start": "2026-12-02T12:08:47", "host": "wsl", "tokens": 0, "waited": 10.6, "ran": 71.6, "code": 0, "cmd": "uv run pyright", "cwd": "project-w", "note": null}
+{"start": "2026-12-02T12:11:31", "host": "local", "tokens": 1, "waited": 0.0, "ran": 0.0, "code": 1, "cmd": "npm run test:e2e -- e2e/login.spec.ts --workers=1", "cwd": "project-x", "note": null}
+{"start": "2026-12-02T12:01:52", "host": "local", "tokens": 3, "waited": 218.7, "ran": 773.1, "code": 0, "cmd": "uv run pytest -q tests/unit", "cwd": "project-f", "note": null}
+{"start": "2026-12-02T12:18:56", "host": "local", "tokens": 1, "waited": 0.0, "ran": 15.4, "code": 0, "cmd": "npx eslint src/app.tsx", "cwd": "project-f", "note": null}
+{"start": "2026-12-02T12:03:33", "host": "local", "tokens": 3, "waited": 349.3, "ran": 936.1, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-s", "note": null}
+{"start": "2026-12-02T12:03:55", "host": "local", "tokens": 3, "waited": 1264.2, "ran": 11.9, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-p", "note": null}
+{"start": "2026-12-02T12:04:01", "host": "local", "tokens": 3, "waited": 1271.9, "ran": 2.9, "code": 0, "cmd": "git rebase origin/main", "cwd": "project-j", "note": null}
+{"start": "2026-12-02T12:25:33", "host": "local", "tokens": 1, "waited": 0.0, "ran": 13.9, "code": 0, "cmd": "timeout 600 npm test", "cwd": "project-s", "note": null}
+{"start": "2026-12-02T12:26:03", "host": "local", "tokens": 1, "waited": 0.0, "ran": 2.6, "code": 0, "cmd": "git commit -q -m \"fix: handle empty input\"", "cwd": "project-s", "note": null}
+{"start": "2026-12-02T12:34:52", "host": "local", "tokens": 1, "waited": 0.0, "ran": 2.3, "code": 0, "cmd": "timeout 600 npm test", "cwd": "project-m", "note": null}
+{"start": "2026-12-02T12:35:03", "host": "local", "tokens": 1, "waited": 0.0, "ran": 2.1, "code": 0, "cmd": "git push -u origin fix/empty-input", "cwd": "project-d", "note": null}
+{"start": "2026-12-02T12:35:28", "host": "local", "tokens": 1, "waited": 0.0, "ran": 2.5, "code": 0, "cmd": "uv run pytest -q tests/unit", "cwd": "project-m", "note": null}
+{"start": "2026-12-02T12:03:54", "host": "local", "tokens": 3, "waited": 871.0, "ran": 1029.2, "code": 0, "cmd": "npx vitest run src/lib/date.test.ts", "cwd": "project-q", "note": null}
+{"start": "2026-12-02T12:05:36", "host": "local", "tokens": 3, "waited": 1799.7, "ran": 1.2, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-q", "note": null}
+{"start": "2026-12-02T12:06:05", "host": "local", "tokens": 3, "waited": 1771.6, "ran": 8.2, "code": 0, "cmd": "git rebase origin/main", "cwd": "project-d", "note": null}
+{"start": "2026-12-02T12:07:49", "host": "local", "tokens": 3, "waited": 1677.4, "ran": 9.3, "code": 0, "cmd": "python3 scripts/build_index.py", "cwd": "project-f", "note": null}
+{"start": "2026-12-02T12:11:34", "host": "local", "tokens": 3, "waited": 1464.5, "ran": 0.1, "code": 1, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-x", "note": null}
+{"start": "2026-12-02T12:13:32", "host": "local", "tokens": 3, "waited": 1348.3, "ran": 67.1, "code": 0, "cmd": "python3 scripts/build_index.py", "cwd": "project-e", "note": null}
+{"start": "2026-12-02T12:38:06", "host": "local", "tokens": 1, "waited": 0.0, "ran": 9.3, "code": 1, "cmd": "git commit -q -m \"fix: handle empty input\"", "cwd": "project-f", "note": null}
+{"start": "2026-12-02T12:13:50", "host": "local", "tokens": 3, "waited": 1398.4, "ran": 81.2, "code": 0, "cmd": "python3 scripts/build_index.py", "cwd": "project-p", "note": null}
+{"start": "2026-12-02T12:38:45", "host": "local", "tokens": 1, "waited": 0.0, "ran": 3.5, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-e", "note": null}
+{"start": "2026-12-02T12:38:55", "host": "local", "tokens": 1, "waited": 0.0, "ran": 5.3, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-e", "note": null}
+{"start": "2026-12-02T12:25:59", "host": "local", "tokens": 3, "waited": 752.3, "ran": 31.9, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-j", "note": null}
+{"start": "2026-12-02T12:39:05", "host": "local", "tokens": 1, "waited": 0.0, "ran": 2.4, "code": 0, "cmd": "git commit -q -m \"fix: handle empty input\"", "cwd": "project-e", "note": null}
+{"start": "2026-12-02T12:39:14", "host": "local", "tokens": 1, "waited": 0.0, "ran": 6.4, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-e", "note": null}
+{"start": "2026-12-02T12:26:06", "host": "local", "tokens": 3, "waited": 778.3, "ran": 27.4, "code": 0, "cmd": "git push --force-with-lease origin feature/search", "cwd": "project-s", "note": null}
+{"start": "2026-12-02T12:39:56", "host": "local", "tokens": 1, "waited": 0.0, "ran": 4.0, "code": 0, "cmd": "uv run ruff check src tests", "cwd": "project-e", "note": null}
+{"start": "2026-12-02T12:35:27", "host": "wsl", "tokens": 0, "waited": 89.5, "ran": 194.5, "code": 0, "cmd": "npx tsc --noEmit -p .", "cwd": "project-m", "note": null}
+{"start": "2026-12-02T12:40:31", "host": "local", "tokens": 1, "waited": 0.0, "ran": 4.1, "code": 0, "cmd": "uv run ruff check src tests", "cwd": "project-e", "note": null}
+{"start": "2026-12-02T12:45:02", "host": "local", "tokens": 1, "waited": 0.0, "ran": 5.6, "code": 0, "cmd": "git rebase origin/main", "cwd": "project-e", "note": null}
+{"start": "2026-12-02T12:45:12", "host": "local", "tokens": 1, "waited": 0.0, "ran": 5.4, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-e", "note": null}
+{"start": "2026-12-02T12:45:24", "host": "local", "tokens": 1, "waited": 0.0, "ran": 2.6, "code": 0, "cmd": "npm run test:e2e -- e2e/login.spec.ts --workers=1", "cwd": "project-e", "note": null}
+{"start": "2026-12-02T12:45:35", "host": "local", "tokens": 1, "waited": 0.0, "ran": 4.1, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-e", "note": null}
+{"start": "2026-12-02T12:04:43", "host": "local", "tokens": 3, "waited": 1234.1, "ran": 1241.1, "code": 0, "cmd": "python3 scripts/build_index.py", "cwd": "project-o", "note": null}
+{"start": "2026-12-02T12:46:05", "host": "local", "tokens": 1, "waited": 0.0, "ran": 4.0, "code": 0, "cmd": "git push --force-with-lease origin feature/search", "cwd": "project-e", "note": null}
+{"start": "2026-12-02T12:52:08", "host": "local", "tokens": 1, "waited": 0.0, "ran": 11.9, "code": 0, "cmd": "git rebase origin/main", "cwd": "project-y", "note": null}
+{"start": "2026-12-02T12:52:35", "host": "local", "tokens": 1, "waited": 0.0, "ran": 4.2, "code": 0, "cmd": "npx markdownlint-cli2 docs/guide.md", "cwd": "project-y", "note": null}
+{"start": "2026-12-02T12:26:18", "host": "local", "tokens": 3, "waited": 794.5, "ran": 944.5, "code": 0, "cmd": "uv run pytest -q tests/unit", "cwd": "project-r", "note": null}
+{"start": "2026-12-02T12:29:49", "host": "local", "tokens": 3, "waited": 1528.9, "ran": 11.4, "code": 0, "cmd": "npx markdownlint-cli2 docs/guide.md", "cwd": "project-p", "note": null}
+{"start": "2026-12-02T12:56:28", "host": "local", "tokens": 1, "waited": 0.0, "ran": 2.9, "code": 0, "cmd": "python3 scripts/build_index.py", "cwd": "project-p", "note": null}
+{"start": "2026-12-02T12:56:46", "host": "local", "tokens": 1, "waited": 0.0, "ran": 1.9, "code": 0, "cmd": "git push -u origin fix/empty-input", "cwd": "project-g", "note": null}
+{"start": "2026-12-02T12:36:00", "host": "local", "tokens": 3, "waited": 1171.3, "ran": 78.4, "code": 0, "cmd": "git push --force-with-lease origin feature/search", "cwd": "project-q", "note": null}
+{"start": "2026-12-02T12:56:54", "host": "local", "tokens": 1, "waited": 0.0, "ran": 7.9, "code": 0, "cmd": "uv run pytest -q tests/unit", "cwd": "project-z", "note": null}
+{"start": "2026-12-02T12:57:17", "host": "local", "tokens": 1, "waited": 0.0, "ran": 1.5, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-q", "note": null}
+{"start": "2026-12-02T12:36:14", "host": "local", "tokens": 3, "waited": 1237.4, "ran": 31.1, "code": 1, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-x", "note": null}
+{"start": "2026-12-02T12:57:35", "host": "local", "tokens": 1, "waited": 0.0, "ran": 14.8, "code": 0, "cmd": "npx markdownlint-cli2 docs/guide.md", "cwd": "project-h", "note": null}
+{"start": "2026-12-02T12:57:56", "host": "local", "tokens": 1, "waited": 0.0, "ran": 12.3, "code": 0, "cmd": "git rebase origin/main", "cwd": "project-h", "note": null}
+{"start": "2026-12-02T12:58:13", "host": "local", "tokens": 1, "waited": 0.0, "ran": 2.2, "code": 0, "cmd": "git rebase origin/main", "cwd": "project-h", "note": null}
+{"start": "2026-12-02T12:38:32", "host": "local", "tokens": 3, "waited": 1131.0, "ran": 674.0, "code": 1, "cmd": "uv run pytest -q tests/unit", "cwd": "project-f", "note": null}
+{"start": "2026-12-02T12:39:21", "host": "local", "tokens": 3, "waited": 1758.3, "ran": 57.0, "code": 0, "cmd": "git commit -q -m \"fix: handle empty input\"", "cwd": "project-j", "note": null}
+{"start": "2026-12-02T12:40:26", "host": "local", "tokens": 3, "waited": 1750.1, "ran": 51.9, "code": 0, "cmd": "git push -u origin fix/empty-input", "cwd": "project-d", "note": null}
+{"start": "2026-12-02T12:26:23", "host": "local", "tokens": 3, "waited": 1175.8, "ran": 1834.3, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-a1", "note": null}
+{"start": "2026-12-02T12:47:46", "host": "local", "tokens": 3, "waited": 1742.0, "ran": 16.6, "code": 0, "cmd": "python3 scripts/build_index.py", "cwd": "project-b1", "note": null}
+{"start": "2026-12-02T12:48:40", "host": "local", "tokens": 3, "waited": 1705.6, "ran": 96.7, "code": 0, "cmd": "npx vitest run src/lib/date.test.ts", "cwd": "project-s", "note": null}
+{"start": "2026-12-02T13:18:57", "host": "local", "tokens": 1, "waited": 0.0, "ran": 3.2, "code": 0, "cmd": "git push -u origin fix/empty-input", "cwd": "project-s", "note": null}
+{"start": "2026-12-02T12:55:52", "host": "local", "tokens": 3, "waited": 1371.1, "ran": 40.2, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-j", "note": null}
+{"start": "2026-12-02T12:56:32", "host": "local", "tokens": 3, "waited": 1371.2, "ran": 60.0, "code": 0, "cmd": "npx vitest run src/lib/date.test.ts", "cwd": "project-y", "note": null}
+{"start": "2026-12-02T12:57:20", "host": "local", "tokens": 3, "waited": 1385.3, "ran": 66.9, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-b1", "note": null}
+{"start": "2026-12-02T12:57:30", "host": "local", "tokens": 3, "waited": 1443.2, "ran": 15.7, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-q", "note": null}
+{"start": "2026-12-02T12:58:48", "host": "local", "tokens": 3, "waited": 1381.1, "ran": 3.3, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-p", "note": null}
+{"start": "2026-12-02T13:21:52", "host": "local", "tokens": 1, "waited": 0.0, "ran": 8.7, "code": 0, "cmd": "npm run typecheck", "cwd": "project-y", "note": null}
+{"start": "2026-12-02T13:22:01", "host": "local", "tokens": 1, "waited": 0.0, "ran": 2.8, "code": 0, "cmd": "git push -u origin fix/empty-input", "cwd": "project-g", "note": null}
+{"start": "2026-12-02T13:22:05", "host": "local", "tokens": 1, "waited": 0.0, "ran": 6.0, "code": 0, "cmd": "npx tsc --noEmit -p .", "cwd": "project-y", "note": null}
+{"start": "2026-12-02T13:22:22", "host": "local", "tokens": 1, "waited": 0.0, "ran": 3.0, "code": 0, "cmd": "git rebase origin/main", "cwd": "project-q", "note": null}
+{"start": "2026-12-02T13:22:29", "host": "local", "tokens": 1, "waited": 0.0, "ran": 1.9, "code": 0, "cmd": "git push --force-with-lease origin feature/search", "cwd": "project-q", "note": null}
+{"start": "2026-12-02T13:22:25", "host": "local", "tokens": 1, "waited": 0.0, "ran": 18.8, "code": 0, "cmd": "git push -u origin fix/empty-input", "cwd": "project-y", "note": null}
+{"start": "2026-12-02T13:06:10", "host": "local", "tokens": 3, "waited": 944.1, "ran": 97.0, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-x", "note": null}
+{"start": "2026-12-02T13:11:09", "host": "local", "tokens": 3, "waited": 743.7, "ran": 20.1, "code": 0, "cmd": "python3 scripts/build_index.py", "cwd": "project-c1", "note": null}
+{"start": "2026-12-02T13:23:58", "host": "local", "tokens": 1, "waited": 0.0, "ran": 23.8, "code": 0, "cmd": "timeout 600 npm test", "cwd": "project-c1", "note": null}
+{"start": "2026-12-02T13:11:40", "host": "local", "tokens": 3, "waited": 733.7, "ran": 52.5, "code": 0, "cmd": "git push --force-with-lease origin feature/search", "cwd": "project-j", "note": null}
+{"start": "2026-12-02T13:14:36", "host": "local", "tokens": 3, "waited": 611.4, "ran": 27.9, "code": 0, "cmd": "python3 scripts/build_index.py", "cwd": "project-d1", "note": null}
+{"start": "2026-12-02T13:25:19", "host": "local", "tokens": 1, "waited": 0.0, "ran": 9.6, "code": 0, "cmd": "npx vitest related --run src/utils/format.ts", "cwd": "project-d1", "note": null}
+{"start": "2026-12-02T13:17:02", "host": "local", "tokens": 3, "waited": 495.1, "ran": 37.5, "code": 0, "cmd": "git rebase origin/main", "cwd": "project-o", "note": null}
+{"start": "2026-12-02T13:26:37", "host": "local", "tokens": 1, "waited": 0.0, "ran": 4.2, "code": 0, "cmd": "timeout 600 npm test", "cwd": "project-q", "note": null}
+{"start": "2026-12-02T13:26:44", "host": "local", "tokens": 1, "waited": 0.0, "ran": 1.4, "code": 0, "cmd": "timeout 600 npm test", "cwd": "project-q", "note": null}
+{"start": "2026-12-02T13:19:02", "host": "local", "tokens": 3, "waited": 413.0, "ran": 51.8, "code": 0, "cmd": "git push -u origin fix/empty-input", "cwd": "project-s", "note": null}
+{"start": "2026-12-02T13:20:32", "host": "local", "tokens": 3, "waited": 375.0, "ran": 2.8, "code": 0, "cmd": "npx tsc --noEmit -p .", "cwd": "project-i", "note": null}
+{"start": "2026-12-02T12:41:03", "host": "local", "tokens": 3, "waited": 1766.1, "ran": 1437.0, "code": 0, "cmd": "npm run typecheck", "cwd": "project-e1", "note": null}
+{"start": "2026-12-02T13:24:49", "host": "local", "tokens": 3, "waited": 579.4, "ran": 20.3, "code": 0, "cmd": "python3 scripts/build_index.py", "cwd": "project-p", "note": null}
+{"start": "2026-12-02T13:25:04", "host": "local", "tokens": 3, "waited": 585.6, "ran": 94.7, "code": 0, "cmd": "npx vitest related --run src/utils/format.ts", "cwd": "project-c1", "note": null}
+{"start": "2026-12-02T13:25:39", "host": "local", "tokens": 3, "waited": 647.6, "ran": 34.1, "code": 0, "cmd": "npx vitest run src/lib/date.test.ts", "cwd": "project-d1", "note": null}
+{"start": "2026-12-02T13:25:40", "host": "local", "tokens": 3, "waited": 681.7, "ran": 57.1, "code": 0, "cmd": "python3 scripts/build_index.py", "cwd": "project-p", "note": null}
+{"start": "2026-12-02T13:26:06", "host": "local", "tokens": 3, "waited": 713.8, "ran": 5.6, "code": 0, "cmd": "git commit -q -m \"fix: handle empty input\"", "cwd": "project-o", "note": null}
+{"start": "2026-12-02T13:26:35", "host": "local", "tokens": 3, "waited": 691.7, "ran": 6.1, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-r", "note": null}
+{"start": "2026-12-02T13:27:13", "host": "local", "tokens": 3, "waited": 663.6, "ran": 12.7, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-q", "note": null}
+{"start": "2026-12-02T13:30:51", "host": "local", "tokens": 3, "waited": 461.1, "ran": 18.7, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-b1", "note": null}
+{"start": "2026-12-02T13:39:08", "host": "local", "tokens": 1, "waited": 0.0, "ran": 4.4, "code": 0, "cmd": "git push --force-with-lease origin feature/search", "cwd": "project-c1", "note": null}
+{"start": "2026-12-02T13:39:16", "host": "local", "tokens": 1, "waited": 0.0, "ran": 3.3, "code": 0, "cmd": "git rebase origin/main", "cwd": "project-d1", "note": null}
+{"start": "2026-12-02T13:35:03", "host": "local", "tokens": 3, "waited": 228.6, "ran": 37.0, "code": 0, "cmd": "git commit -q -m \"fix: handle empty input\"", "cwd": "project-e", "note": null}
+{"start": "2026-12-02T13:37:05", "host": "local", "tokens": 3, "waited": 144.5, "ran": 2.6, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-i", "note": null}
+{"start": "2026-12-02T13:40:40", "host": "local", "tokens": 1, "waited": 0.0, "ran": 2.5, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-q", "note": null}
+{"start": "2026-12-02T13:40:54", "host": "local", "tokens": 1, "waited": 0.0, "ran": 10.7, "code": 0, "cmd": "timeout 600 npm test", "cwd": "project-d1", "note": null}
+{"start": "2026-12-02T13:48:17", "host": "local", "tokens": 1, "waited": 0.0, "ran": 18.2, "code": 1, "cmd": "uv run pytest -q tests/unit", "cwd": "project-f1", "note": null}
+{"start": "2026-12-02T13:49:16", "host": "local", "tokens": 1, "waited": 0.0, "ran": 18.4, "code": 0, "cmd": "uv run pytest -q tests/unit", "cwd": "project-f1", "note": null}
+{"start": "2026-12-02T13:22:26", "host": "local", "tokens": 3, "waited": 264.6, "ran": 1537.2, "code": 0, "cmd": "timeout 600 npm test", "cwd": "project-p", "note": null}
+{"start": "2026-12-02T13:38:24", "host": "local", "tokens": 3, "waited": 846.0, "ran": 69.8, "code": 0, "cmd": "git commit -q -m \"fix: handle empty input\"", "cwd": "project-o", "note": null}
+{"start": "2026-12-02T13:38:22", "host": "local", "tokens": 3, "waited": 72.2, "ran": 1394.6, "code": 0, "cmd": "timeout 600 npm test", "cwd": "project-g", "note": null}
+{"start": "2026-12-02T14:02:52", "host": "local", "tokens": 1, "waited": 0.0, "ran": 23.7, "code": 1, "cmd": "npm run test:e2e -- e2e/login.spec.ts --workers=1", "cwd": "project-s", "note": null}
+{"start": "2026-12-02T13:38:28", "host": "local", "tokens": 3, "waited": 1463.3, "ran": 75.9, "code": 0, "cmd": "git push --force-with-lease origin feature/search", "cwd": "project-r", "note": null}
+{"start": "2026-12-02T13:38:56", "host": "local", "tokens": 3, "waited": 1511.5, "ran": 37.6, "code": 0, "cmd": "npx prettier --check src/app.tsx", "cwd": "project-b1", "note": null}
+{"start": "2026-12-02T14:05:27", "host": "local", "tokens": 1, "waited": 0.0, "ran": 3.5, "code": 0, "cmd": "git push -u origin fix/empty-input", "cwd": "project-j", "note": null}
+{"start": "2026-12-02T13:39:44", "host": "local", "tokens": 3, "waited": 1503.5, "ran": 79.4, "code": 0, "cmd": "git commit -q -m \"fix: handle empty input\"", "cwd": "project-c1", "note": null}
+{"start": "2026-12-02T13:39:53", "host": "local", "tokens": 3, "waited": 1574.0, "ran": 86.6, "code": 0, "cmd": "git commit -q -m \"fix: handle empty input\"", "cwd": "project-d1", "note": null}
+{"start": "2026-12-02T14:10:47", "host": "local", "tokens": 1, "waited": 0.0, "ran": 16.6, "code": 0, "cmd": "npx vitest related --run src/utils/format.ts", "cwd": "project-b", "note": null}
+{"start": "2026-12-02T14:07:38", "host": "local", "tokens": 1, "waited": 0.0, "ran": 210.0, "code": 1, "cmd": "npx vitest related --run src/utils/format.ts", "cwd": "project-f1", "note": null}
+{"start": "2026-12-02T13:40:58", "host": "local", "tokens": 3, "waited": 1597.9, "ran": 227.4, "code": 0, "cmd": "uv run ruff check src tests", "cwd": "project-q", "note": null}
+{"start": "2026-12-02T14:11:21", "host": "local", "tokens": 1, "waited": 0.0, "ran": 25.5, "code": 0, "cmd": "npx vitest run src/lib/date.test.ts", "cwd": "project-d1", "note": null}
+{"start": "2026-12-02T13:41:30", "host": "local", "tokens": 3, "waited": 1794.4, "ran": 25.9, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-g1", "note": null}
+{"start": "2026-12-02T14:11:51", "host": "local", "tokens": 1, "waited": 0.0, "ran": 7.1, "code": 0, "cmd": "npx markdownlint-cli2 docs/guide.md", "cwd": "project-d1", "note": null}
+{"start": "2026-12-02T14:11:30", "host": "local", "tokens": 1, "waited": 0.0, "ran": 33.0, "code": 0, "cmd": "npm run test:e2e -- e2e/login.spec.ts --workers=1", "cwd": "project-b", "note": null}
+{"start": "2026-12-02T14:11:52", "host": "local", "tokens": 1, "waited": 12.0, "ran": 6.1, "code": 0, "cmd": "git push -u origin fix/empty-input", "cwd": "project-q", "note": null}
+{"start": "2026-12-02T14:12:11", "host": "local", "tokens": 1, "waited": 0.0, "ran": 6.5, "code": 0, "cmd": "git push --force-with-lease origin feature/search", "cwd": "project-q", "note": null}
+{"start": "2026-12-02T14:11:33", "host": "local", "tokens": 1, "waited": 16.1, "ran": 49.3, "code": 0, "cmd": "npx vitest run src/lib/date.test.ts", "cwd": "project-f1", "note": null}
+{"start": "2026-12-02T14:12:14", "host": "local", "tokens": 1, "waited": 6.0, "ran": 56.3, "code": 0, "cmd": "npm run test:e2e -- e2e/login.spec.ts --workers=1", "cwd": "project-g1", "note": null}
+{"start": "2026-12-02T13:52:48", "host": "local", "tokens": 3, "waited": 1145.1, "ran": 164.5, "code": 0, "cmd": "git push -u origin fix/empty-input", "cwd": "project-p", "note": null}
+{"start": "2026-12-02T14:02:38", "host": "local", "tokens": 3, "waited": 720.1, "ran": 32.1, "code": 0, "cmd": "timeout 600 npm test", "cwd": "project-t", "note": null}
+{"start": "2026-12-02T14:02:41", "host": "local", "tokens": 3, "waited": 750.1, "ran": 8.5, "code": 0, "cmd": "npm run type-check > /tmp/tc.log 2>&1", "cwd": "project-t", "note": null}
+{"start": "2026-12-02T14:16:31", "host": "local", "tokens": 1, "waited": 0.0, "ran": 3.9, "code": 0, "cmd": "npm run test:e2e -- e2e/login.spec.ts --workers=1", "cwd": "project-t", "note": null}
+{"start": "2026-12-02T14:13:30", "host": "wsl", "tokens": 0, "waited": 102.7, "ran": 92.4, "code": 1, "cmd": "uv run pytest -q tests/unit", "cwd": "project-g1", "note": null}
+{"start": "2026-12-02T14:16:40", "host": "local", "tokens": 1, "waited": 0.0, "ran": 7.2, "code": 0, "cmd": "npx eslint src/app.tsx", "cwd": "project-t", "note": null}
+{"start": "2026-12-02T14:03:07", "host": "local", "tokens": 3, "waited": 734.0, "ran": 103.4, "code": 0, "cmd": "git push -u origin fix/empty-input", "cwd": "project-g", "note": null}
+{"start": "2026-12-02T14:17:02", "host": "local", "tokens": 1, "waited": 0.0, "ran": 33.3, "code": 0, "cmd": "git push --force-with-lease origin feature/search", "cwd": "project-t", "note": null}
+{"start": "2026-12-02T14:17:08", "host": "local", "tokens": 1, "waited": 0.0, "ran": 29.9, "code": 0, "cmd": "npx vitest run src/lib/date.test.ts", "cwd": "project-g1", "note": null}
+{"start": "2026-12-02T14:03:29", "host": "local", "tokens": 3, "waited": 816.5, "ran": 71.5, "code": 1, "cmd": "npx markdownlint-cli2 docs/guide.md", "cwd": "project-s", "note": null}
+{"start": "2026-12-02T13:38:24", "host": "local", "tokens": 3, "waited": 916.1, "ran": 1496.5, "code": 0, "cmd": "timeout 600 npm test", "cwd": "project-h", "note": null}
+{"start": "2026-12-02T14:19:34", "host": "wsl", "tokens": 0, "waited": 10.9, "ran": 35.3, "code": 0, "cmd": "npx vitest run src/lib/date.test.ts", "cwd": "project-w", "note": null}
+{"start": "2026-12-02T14:09:36", "host": "local", "tokens": 3, "waited": 986.2, "ran": 20.1, "code": 0, "cmd": "python3 scripts/build_index.py", "cwd": "project-j", "note": null}
+{"start": "2026-12-02T14:10:46", "host": "local", "tokens": 3, "waited": 936.4, "ran": 21.5, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-b", "note": null}
+{"start": "2026-12-02T14:11:14", "host": "local", "tokens": 3, "waited": 932.2, "ran": 18.2, "code": 0, "cmd": "python3 scripts/build_index.py", "cwd": "project-j", "note": null}
+{"start": "2026-12-02T14:13:16", "host": "local", "tokens": 3, "waited": 829.7, "ran": 77.5, "code": 0, "cmd": "git push --force-with-lease origin feature/search", "cwd": "project-q", "note": null}
+{"start": "2026-12-02T14:15:07", "host": "local", "tokens": 3, "waited": 797.8, "ran": 24.7, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-b", "note": null}
+{"start": "2026-12-02T14:17:56", "host": "local", "tokens": 3, "waited": 655.4, "ran": 38.2, "code": 0, "cmd": "uv run pyright", "cwd": "project-t", "note": null}
+{"start": "2026-12-02T14:29:35", "host": "local", "tokens": 1, "waited": 0.0, "ran": 6.8, "code": 0, "cmd": "npx tsc --noEmit -p .", "cwd": "project-t", "note": null}
+{"start": "2026-12-02T14:29:45", "host": "local", "tokens": 1, "waited": 0.0, "ran": 7.6, "code": 0, "cmd": "npm run type-check > /tmp/tc.log 2>&1", "cwd": "project-t", "note": null}
+{"start": "2026-12-02T14:18:29", "host": "local", "tokens": 3, "waited": 661.4, "ran": 55.9, "code": 0, "cmd": "npx markdownlint-cli2 docs/guide.md", "cwd": "project-s", "note": null}
+{"start": "2026-12-02T14:30:46", "host": "local", "tokens": 1, "waited": 0.0, "ran": 4.8, "code": 0, "cmd": "git push -u origin fix/empty-input", "cwd": "project-s", "note": null}
+{"start": "2026-12-02T14:30:43", "host": "local", "tokens": 1, "waited": 0.0, "ran": 23.3, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-h1", "note": null}
+{"start": "2026-12-02T14:18:31", "host": "local", "tokens": 3, "waited": 717.9, "ran": 38.0, "code": 0, "cmd": "git rebase origin/main", "cwd": "project-g1", "note": null}
+{"start": "2026-12-02T14:18:54", "host": "local", "tokens": 3, "waited": 733.7, "ran": 45.7, "code": 0, "cmd": "git push --force-with-lease origin feature/search", "cwd": "project-h", "note": null}
+{"start": "2026-12-02T14:19:50", "host": "local", "tokens": 3, "waited": 723.7, "ran": 14.7, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-a1", "note": null}
+{"start": "2026-12-02T14:26:42", "host": "local", "tokens": 3, "waited": 326.9, "ran": 97.5, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-j", "note": null}
+{"start": "2026-12-02T14:27:16", "host": "local", "tokens": 3, "waited": 391.3, "ran": 90.0, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-c1", "note": null}
+{"start": "2026-12-02T14:37:45", "host": "local", "tokens": 1, "waited": 0.0, "ran": 22.9, "code": 0, "cmd": "uv run pytest -q tests/unit", "cwd": "project-c1", "note": null}
+{"start": "2026-12-02T14:38:12", "host": "local", "tokens": 1, "waited": 0.0, "ran": 17.3, "code": 0, "cmd": "npm run test:e2e -- e2e/login.spec.ts --workers=1", "cwd": "project-c1", "note": null}
+{"start": "2026-12-02T14:38:38", "host": "local", "tokens": 1, "waited": 0.0, "ran": 13.3, "code": 0, "cmd": "timeout 600 npm test", "cwd": "project-c1", "note": null}
+{"start": "2026-12-02T14:27:23", "host": "local", "tokens": 3, "waited": 475.3, "ran": 220.4, "code": 0, "cmd": "bash /tmp/checks/run-all.sh", "cwd": "project-j", "note": null}
+{"start": "2026-12-02T14:27:30", "host": "local", "tokens": 3, "waited": 689.6, "ran": 20.6, "code": 0, "cmd": "git rebase origin/main", "cwd": "project-b1", "note": null}
+{"start": "2026-12-02T14:39:31", "host": "local", "tokens": 1, "waited": 0.0, "ran": 29.6, "code": 0, "cmd": "npm run test:e2e -- e2e/login.spec.ts --workers=1", "cwd": "project-c1", "note": null}
+{"start": "2026-12-02T14:29:06", "host": "local", "tokens": 3, "waited": 615.5, "ran": 47.3, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-c1", "note": null}
+{"start": "2026-12-02T14:40:14", "host": "local", "tokens": 1, "waited": 0.0, "ran": 5.8, "code": 0, "cmd": "python3 scripts/build_index.py", "cwd": "project-c1", "note": null}
+{"start": "2026-12-02T14:39:31", "host": "wsl", "tokens": 0, "waited": 10.9, "ran": 40.1, "code": 0, "cmd": "npm run test:e2e -- e2e/login.spec.ts --workers=1", "cwd": "project-w", "note": null}
+{"start": "2026-12-02T14:40:24", "host": "local", "tokens": 1, "waited": 0.0, "ran": 5.8, "code": 0, "cmd": "git push --force-with-lease origin feature/search", "cwd": "project-c1", "note": null}
+{"start": "2026-12-02T14:29:31", "host": "local", "tokens": 3, "waited": 637.5, "ran": 26.9, "code": 0, "cmd": "git rebase origin/main", "cwd": "project-b1", "note": null}
+{"start": "2026-12-02T14:30:50", "host": "local", "tokens": 3, "waited": 587.6, "ran": 130.9, "code": 0, "cmd": "npm ci --no-audit --no-fund", "cwd": "project-b1", "note": null}

@@ -1,10 +1,11 @@
 import { type PluginScreenProps, type PluginSidebarItemProps, useRpc, useTranslation } from '@getpaseo/plugin/client'
-import { SidebarRow } from '@getpaseo/plugin/client/ui'
+import { SidebarRow, useToast } from '@getpaseo/plugin/client/ui'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 import { metricsRpc, type Range } from '../shared/metrics'
-import { statusRpc } from '../shared/status'
+import { cancelRpc, stopRpc } from '../shared/runs'
+import { type Span, statusRpc } from '../shared/status'
 import { Dashboard } from './dashboard'
 import { luminance, Segmented, type T } from './kit'
 import { strings } from './strings'
@@ -24,6 +25,15 @@ export function StatusScreen({ theme, layout }: PluginScreenProps) {
   const metrics = useQuery({ queryKey: ['heavy-run', 'metrics', range], queryFn: () => readMetrics({ range }), refetchInterval: paused ? false : 5_000, enabled: tab === 'overview' })
   const t = useTranslation(strings).t as unknown as T
   const c = theme.colors
+  const toast = useToast()
+  const cancel = useRpc(cancelRpc)
+  const stop = useRpc(stopRpc)
+  const act = (what: 'cancel' | 'stop', s: Span) => {
+    const target = { pid: s.pid!, since: s.since!, cmd: s.cmd }
+    ;(what === 'cancel' ? cancel(target) : stop(target)).then(
+      r => { toast.show(t(`act.${r.outcome}`, { pid: r.pid }), { variant: r.outcome === 'cancelled' || r.outcome === 'stopped' ? 'success' : 'warning' }); q.refetch() },
+      e => toast.error(t('act.error', { msg: (e as Error).message })))
+  }
   return (
     <ScrollView style={{ flex: 1, backgroundColor: c.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 28, gap: 20 }}>
       {TABS.length ? (
@@ -34,7 +44,7 @@ export function StatusScreen({ theme, layout }: PluginScreenProps) {
       ) : null}
       {tab !== 'overview' ? (() => { const Tab = TABS.find(x => x.id === tab)!.View; return <Tab c={c} t={t} compact={layout.compact} /> })()
         : q.data ? <Dashboard c={c} t={t} s={q.data} metrics={metrics.data} range={range} onRange={setRange}
-          paused={paused} onPause={() => setPaused(p => !p)} compact={layout.compact} />
+          paused={paused} onPause={() => setPaused(p => !p)} compact={layout.compact} act={act} say={msg => toast.show(msg)} />
         : <Text style={{ color: c.foregroundMuted }}>{q.error ? t('error', { msg: (q.error as Error).message }) : t('loading')}</Text>}
     </ScrollView>
   )

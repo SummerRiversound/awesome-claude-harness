@@ -14,7 +14,7 @@ test('a run is coloured by what it does', () => {
 })
 
 const span = (queued: number, end: number): Span =>
-  ({ queued, start: queued, end, kind: 'test', state: 'done', where: 'local', tokens: 1, code: 0, cmd: '', cwd: null, note: null })
+  ({ queued, start: queued, end, kind: 'test', state: 'done', where: 'local', tokens: 1, code: 0, cmd: '', cwd: null, note: null, pid: null, since: null })
 
 test('overlapping runs go to separate rows and a later run reuses a freed row', () => {
   const rows = packRows([span(0, 10), span(5, 8), span(10, 20), span(9, 12)])
@@ -34,7 +34,7 @@ test('the timeline keeps runs that ended in the window and adds what runs and wa
     ({ start, host: 'local', tokens: 3, waited, ran, code: 0, cmd: 'npm run type-check', cwd: 'a', note: null })
   const spans = toSpans(
     [run('2026-12-02T11:30:00', 60, 60), run('2026-12-02T11:50:00', 120, 60)],
-    { holders: [{ held: 3, cmd: 'npx vitest run', since: '11:58:00' }], waiting: [{ tokens: 1, cmd: 'git push', since: '11:59:00' }], node: [{ cmd: 'npx tsc', since: '11:57:00' }], host: 'wsl' },
+    { holders: [{ pid: 41, held: 3, cmd: 'npx vitest run', since: '11:58:00' }], waiting: [{ pid: 42, tokens: 1, cmd: 'git push', since: '11:59:00' }], node: [{ cmd: 'npx tsc', since: '11:57:00' }], host: 'wsl' },
     now,
   )
   assert.deepEqual(spans.map(s => [s.state, s.where, s.kind]), [
@@ -42,6 +42,7 @@ test('the timeline keeps runs that ended in the window and adds what runs and wa
   ])
   assert.equal(spans[0].start - spans[0].queued, 120_000)
   assert.equal(spans[3].end - spans[3].queued, 60_000)
+  assert.deepEqual(spans.map(s => [s.pid, s.since]), [[null, null], [41, '11:58:00'], [null, '11:57:00'], [42, '11:59:00']])
 })
 
 const view = (over: Partial<StatusView>): StatusView => ({
@@ -50,7 +51,7 @@ const view = (over: Partial<StatusView>): StatusView => ({
   spans: [], hour: { runs: 0, onNode: 0, fellBack: 0, medianWait: null }, error: null, ...over,
 })
 const live = (state: Span['state'], where: string, queued = 0): Span =>
-  ({ queued, start: queued, end: 1_000_000, kind: 'test', state, where, tokens: 3, code: null, cmd: 'npm test', cwd: null, note: null })
+  ({ queued, start: queued, end: 1_000_000, kind: 'test', state, where, tokens: 3, code: null, cmd: 'npm test', cwd: null, note: null, pid: 7, since: null })
 
 test('the headline names the most pressing state first', () => {
   assert.equal(situation(view({})).key, 'idle')
