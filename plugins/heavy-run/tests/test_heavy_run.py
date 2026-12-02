@@ -128,6 +128,20 @@ class GuardTest(unittest.TestCase):
             self.assertTrue(guard("git commit -m x", d))
             self.assertFalse(guard("git push", d))
 
+    def test_a_global_hooks_dispatcher_inside_the_repo_is_not_the_repos_hook(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
+            subprocess.run(["git", "init", "-q", d], check=True)
+            os.makedirs(os.path.join(d, "git-hooks"))
+            make_hook(os.path.join(d, "git-hooks", "pre-push"))  # hands over to .git/hooks/pre-push when it exists
+            cfg = os.path.join(d, "global.gitconfig")
+            with open(cfg, "w") as f:
+                f.write(f"[core]\n\thooksPath = {d}/git-hooks\n")
+            env = {"GIT_CONFIG_GLOBAL": cfg}
+            self.assertFalse(guard("git push", d, env))
+            make_hook(os.path.join(d, ".git", "hooks", "pre-push"))
+            self.assertTrue(guard("git push", d, env))
+
     def test_missing_git_never_blocks(self):
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(["git", "init", "-q", d], check=True)
@@ -229,9 +243,9 @@ class RewriteTest(unittest.TestCase):
             self.assertIn("Monitor", json.load(f)["hooks"]["PreToolUse"][0]["matcher"].split("|"))
 
 
-def size(label, **env):
+def size(label, cwd=None, **env):
     with tempfile.TemporaryDirectory() as d:
-        return subprocess.run([RUN, "--size", label], capture_output=True, text=True,
+        return subprocess.run([RUN, "--size", label], capture_output=True, text=True, cwd=cwd or d,
                               env=dict(BASE, HEAVY_DIR=d, **env)).stdout.strip()
 
 
@@ -245,9 +259,12 @@ class SizeTest(unittest.TestCase):
                  "git commit -m x", "git -C /wt commit -q -m 'fix push'",
                  "npx prettier --check src/a.ts && npx eslint src/a.ts src/b.tsx",
                  "npx eslint --max-warnings 0 src/a.ts", "ruff check app/x.py", "uv run ruff format app/x.py",
-                 "npx markdownlint-cli2 docs/a.md", "markdownlint README.md"]
+                 "npx markdownlint-cli2 docs/a.md", "markdownlint README.md",
+                 "git add a && git commit -m x", "git status && git add -A && git commit -qm x && git log -1",
+                 "npx prettier --write $(cat /tmp/changed)", "npx eslint `cat /tmp/changed`",
+                 "npx eslint $(git diff --name-only origin/main -- '*.ts' | rg -v d.ts)"]
         big = ["npx vitest run", "uv run pytest tests/", "npx vitest run src/pages src/components",
-               "npm run build", "npm run typecheck", "git push", "git commit -m x && git push",
+               "npm run build", "npm run typecheck", "npx eslint $(git ls-files)",
                "npx prettier --check .", "npx eslint .", "npx eslint src", "ruff check .", "npx eslint 'src/**/*.ts'",
                "npx prettier --check src/a.ts && npx vitest run", "npx playwright test",
                "npx tsc --noEmit && npx vitest run", "npx playwright test e2e/a.spec.ts",
@@ -261,6 +278,18 @@ class SizeTest(unittest.TestCase):
             with self.subTest(b=b):
                 self.assertEqual(size(b), "big")
         self.assertEqual(size("npx vitest run", HEAVY_SIZE="small"), "small")
+
+    def test_a_push_is_big_only_when_a_pre_push_hook_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["git", "init", "-q", d], check=True)
+            make_hook(os.path.join(d, ".git", "hooks", "pre-commit"))
+            self.assertEqual(size("git add a && git commit -m x && git push -q origin main", d), "small")
+            self.assertEqual(size("git push", d), "small")
+            make_hook(os.path.join(d, ".git", "hooks", "pre-push"))
+            self.assertEqual(size("git push", d), "big")
+            self.assertEqual(size("git commit -m x && git push", d), "big")
+            self.assertEqual(size(f"git -C {d} push", "/"), "big")
+            self.assertEqual(size("git push --no-verify", d), "small")
 
 
 class TokenTest(unittest.TestCase):

@@ -8,7 +8,8 @@ makes those commands share the cores instead.
 ## What it does
 
 1. A hook checks every Bash and Monitor call. Tests, type checks, builds, e2e runs,
-   `pre-commit run`, and `git commit` or `git push` in a repo whose own hooks run, are rewritten
+   `pre-commit run`, and `git commit` or `git push` in a repo whose own hooks run (a global `core.hooksPath`
+   dispatcher does not count, even inside the repo that ships it), are rewritten
    to run through `heavy-run` (a leading `cd <dir> &&` stays outside), and the Bash timeout is
    raised to two hours so the run can wait for tokens. Claude does not have to resend anything.
    The hook only changes the command: your permission rules still decide whether it runs, now
@@ -17,7 +18,9 @@ makes those commands share the cores instead.
    with the command to use instead.
 2. `heavy-run` takes tokens from one pool shared by every session (cores minus one). A whole
    suite, build or hook-running push takes 3; a run narrowed to a file or test name, a commit
-   (its hooks lint staged files) and a formatter or linter on named files take 1. Two tokens are
+   (its hooks lint staged files) and a formatter or linter on named files (or on `$(cat list)` or
+   `$(git diff --name-only ...)`) take 1; other git commands, and a commit or push with no hook to
+   run, cost nothing. Two tokens are
    kept for those small runs, so a quick check never waits behind a queue of whole suites. When
    the pool is empty the run waits; whole suites and builds go in arrival order, and small runs
    cannot take the shared tokens a waiting one needs. A run gives up after 30 minutes, naming who
