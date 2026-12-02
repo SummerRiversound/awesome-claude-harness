@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { demand, kindOf, packRows, pushSample, sinceMs, toSpans, type Span } from '../shared/view'
+import type { StatusView } from '../shared/status'
+import { demand, duration, kindOf, packRows, pushSample, sinceMs, situation, toSpans, type Span } from '../shared/view'
 
 test('a run is coloured by what it does', () => {
   assert.equal(kindOf('npm run type-check > /tmp/tc.log 2>&1'), 'check')
@@ -56,4 +57,28 @@ test('load history keeps ten minutes and folds samples closer than four seconds'
   assert.deepEqual(h.map(s => s.mac), [2, 3])
   h = pushSample(h, { t: 11 * 60_000, mac: 4, node: null })
   assert.deepEqual(h.map(s => s.mac), [4])
+})
+
+const view = (over: Partial<StatusView>): StatusView => ({
+  now: 1_000_000, mac: { cores: 10, tokens: 9, used: 0, load: 2, memFree: 50 },
+  remote: { host: 'wsl', slots: 3, down: false, load: 1, cores: 12 },
+  history: [], spans: [], hour: { runs: 0, onNode: 0, fellBack: 0, medianWait: null }, error: null, ...over,
+})
+const live = (state: Span['state'], where: string, queued = 0): Span =>
+  ({ queued, start: queued, end: 1_000_000, kind: 'test', state, where, tokens: 3, code: null, cmd: 'npm test', cwd: null, note: null })
+
+test('the headline names the most pressing state first', () => {
+  assert.equal(situation(view({})).key, 'idle')
+  assert.equal(situation(view({ spans: [live('running', 'local')] })).key, 'calm')
+  const stuck = situation(view({ spans: [live('waiting', 'queue', 400_000), live('waiting', 'queue', 700_000)] }))
+  assert.deepEqual([stuck.key, stuck.tone, stuck.waiting, stuck.free, stuck.oldest], ['nodeIdle', 'warn', 2, 3, 600])
+  const full = [live('running', 'wsl'), live('running', 'wsl'), live('running', 'wsl'), live('waiting', 'queue')]
+  assert.equal(situation(view({ spans: full })).key, 'busy')
+  assert.equal(situation(view({ remote: { host: 'wsl', slots: 3, down: true, load: null, cores: null } })).key, 'nodeDown')
+})
+
+test('durations pick the unit a person would say', () => {
+  assert.deepEqual(duration(42), ['sec', 42])
+  assert.deepEqual(duration(150), ['min', 3])
+  assert.deepEqual(duration(5400), ['hour', 1.5])
 })

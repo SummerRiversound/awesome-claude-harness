@@ -367,7 +367,8 @@ def status(as_json=False):
             "big": BIG, "small": 1, "small_lane": LANE, "wait_max": WAIT_MAX, "mem_min": MEM_MIN, "load": list(load), "mem_free": m,
             "holders": [{"tokens": h.get("tokens", h["held"]), "held": h["held"], "cmd": h.get("cmd"),
                          "cwd": h.get("cwd"), "since": h.get("since")} for h in hs],
-            "waiting": [{"tokens": h.get("tokens"), "cmd": h.get("cmd"), "since": h.get("since")} for h in waiting],
+            "waiting": [{"tokens": h.get("tokens"), "cmd": h.get("cmd"), "cwd": h.get("cwd"), "since": h.get("since")}
+                        for h in waiting],
             "services": services, "remote": remote_status(), "runs_log": RUNS}))
         return
     print(f"cores {CORES}, tokens {TOKENS} (narrow run 1, whole suite or build {BIG}, {LANE} kept for narrow runs), "
