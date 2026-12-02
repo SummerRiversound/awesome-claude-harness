@@ -39,8 +39,12 @@ makes those commands share the cores instead.
    edits included, goes over as a git snapshot; `npm ci` runs there when the lock file changed; the
    output streams back and the exit code is the check's. Commands that write files (`--fix`, `-u`,
    `--write`, coverage), commits and pushes, and e2e runs stay on this machine, and so does every
-   check when the node is busy, off or fails to set up. The node needs ssh, git and Node.js on the
-   PATH of a login shell.
+   check when the node is off or fails to set up. A big check that has to wait takes whichever
+   frees first, a node slot or the tokens here; a node that did not answer is skipped for two
+   minutes. The node needs ssh, git and Node.js on the PATH of a login shell.
+7. Every run appends one line to `~/.cache/heavy-run/runs.jsonl`: where it ran, seconds waited and
+   run, exit code, and why it stayed here. `heavy-run --status --json` adds the node (host, slots,
+   its runs, down or not, load) and the log's path, for a dashboard.
 
 Counting shares instead of measuring idle CPU is deliberate. Two sessions that both see six idle
 cores start at the same moment and overload the machine; counted shares cannot double-book.

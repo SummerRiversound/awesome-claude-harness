@@ -534,3 +534,55 @@ class RemoteTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 p, out = self.run_here(cmd)
                 self.assertNotIn("running on node", p.stderr)
+
+    def runs(self):
+        path = os.path.join(self.tmp, "tokens", "runs.jsonl")
+        with open(path) as f:
+            return [json.loads(l) for l in f]
+
+    def test_every_run_leaves_one_log_line_saying_where_it_ran(self):
+        self.run_here("npm run type-check > out.txt 2>&1")
+        self.run_here("npm run type-check > out.txt 2>&1", host="down")
+        a, b = self.runs()
+        self.assertEqual((a["host"], a["code"]), ("node", 3))
+        self.assertEqual((b["host"], b["code"]), ("local", 3))
+        self.assertIn("unreachable", b["note"])
+        for r in (a, b):
+            self.assertGreaterEqual(r["waited"], 0)
+            self.assertGreater(r["ran"], 0)
+            self.assertIn("type-check", r["cmd"])
+
+    def test_a_down_node_is_not_dialled_again_right_away(self):
+        self.run_here("npm run type-check > out.txt 2>&1", host="down")
+        p, _ = self.run_here("npm run type-check > out.txt 2>&1", host="down")
+        self.assertNotIn("unreachable", p.stderr)  # remembered, so no second attempt
+        self.assertIn("recently unreachable", self.runs()[-1]["note"])
+
+    def test_a_waiting_check_takes_the_node_when_it_frees_before_local_tokens(self):
+        tokens = os.path.join(self.tmp, "tokens")
+        os.makedirs(tokens, exist_ok=True)
+        held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(3)]  # this machine is full
+        node = try_hold(os.path.join(tokens, "remote0.lock"))  # and so is the node, for now
+        threading.Timer(3, os.close, [node]).start()
+        p, out = self.run_here("npm run type-check > out.txt 2>&1")
+        for fd in held:
+            os.close(fd)
+        self.assertIn("running on node", p.stderr)
+        self.assertGreaterEqual(self.runs()[-1]["waited"], 2)
+
+    def test_status_json_shows_the_node(self):
+        with open(self.conf, "w") as f:
+            f.write("host=node\nslots=2\n")
+        env = dict(BASE, HOME=self.home, HEAVY_DIR=os.path.join(self.tmp, "tokens"), HEAVY_REMOTE_CONF=self.conf,
+                   HEAVY_REMOTE_SSH=self.ssh)
+        s = json.loads(subprocess.run([RUN, "--status", "--json"], capture_output=True, text=True, env=env).stdout)
+        self.assertEqual((s["remote"]["host"], s["remote"]["slots"], s["remote"]["running"]), ("node", 2, []))
+        self.assertTrue(s["runs_log"].endswith("runs.jsonl"))
+
+
+def try_hold(path):
+    import fcntl
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    os.write(fd, json.dumps({"pid": os.getpid(), "cmd": "held by test", "tokens": 1, "since": "00:00:00"}).encode())
+    return fd
