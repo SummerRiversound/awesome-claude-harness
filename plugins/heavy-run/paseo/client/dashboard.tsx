@@ -5,7 +5,7 @@ import type { Machine, MetricsView, Range } from '../shared/metrics'
 import type { Span, StatusView } from '../shared/status'
 import { packRows, pct, situation } from '../shared/view'
 import {
-  type Colors, ContextMenu, type Ctx, KINDS, type MenuItem, NUM, Panel, Pill, type Point, pointOf, RunTip, type T, TONE_ICON, Tip, type Tone, Title, Why, KindBadge,
+  type Colors, ContextMenu, etaText, type Ctx, KINDS, type MenuItem, NUM, Panel, Pill, type Point, pointOf, RunTip, type T, TONE_ICON, Tip, type Tone, Title, Why, KindBadge,
   dur, inkOn, kindColor, KIND_ICON, level, luminance, project, Segmented, toneColor,
 } from './kit'
 
@@ -40,6 +40,7 @@ function Slots({ x, total, runs, width, label, why, onMenu }: { x: Ctx; total: n
               <View style={{ height: 32, borderRadius: 7, backgroundColor: bg, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, overflow: 'hidden' }}>
                 <Icon name={KIND_ICON[s.kind]} size={14} color={inkOn(bg)} />
                 {width(s) > 1 || total <= 4 ? <Text numberOfLines={1} style={{ flex: 1, color: inkOn(bg), fontSize: 12, fontWeight: '600' }}>{x.t(`kind.${s.kind}`)}</Text> : null}
+                {width(s) > 1 && s.eta && !s.eta.over ? <Text numberOfLines={1} style={{ color: inkOn(bg), fontSize: 11, opacity: 0.85, ...NUM }}>{dur(x, s.eta.hi)}</Text> : null}
               </View>
             </Tip>
           )
@@ -78,6 +79,12 @@ function Queue({ x, waiting, compact, onMenu }: { x: Ctx; waiting: Span[]; compa
                     <View style={{ width: pct(sec, max), height: 6, borderRadius: 3, backgroundColor: kindColor(x, s.kind) }} />
                   </View>
                   <Text style={{ width: 52, color: x.c.foreground, fontSize: 12, textAlign: 'right', ...NUM }}>{dur(x, sec)}</Text>
+                  {!compact && etaText(x, s) ? (
+                    <View style={{ width: 132, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                      <Icon name="Timer" size={12} color={x.c.foregroundMuted} />
+                      <Text numberOfLines={1} style={{ flex: 1, color: x.c.foregroundMuted, fontSize: 12, ...NUM }}>{etaText(x, s)}</Text>
+                    </View>
+                  ) : null}
                   <Pressable accessibilityRole="button" accessibilityLabel={x.t('menu.open')} hitSlop={6} onPress={e => onMenu(s, pointOf(e))}>
                     <Icon name="Ellipsis" size={16} color={x.c.foregroundMuted} />
                   </Pressable>

@@ -8,6 +8,12 @@ const logged = z.object({
 
 export const kind = z.enum(['check', 'test', 'lint', 'git', 'other'])
 
+/** A guess in seconds, likely to long: a running run's time left, a waiting run's time to start. `over` when a
+ * running run is past its long guess; `basis` is what the guess rests on (null: no run of its kind yet). */
+export const eta = z.object({
+  lo: z.number(), hi: z.number(), over: z.boolean(), basis: z.enum(['cmd', 'project', 'kind']).nullable(), n: z.number(),
+})
+
 /** One run on the timeline, in epoch ms: queued, then started, then ended (now while it runs or waits). */
 export const span = z.object({
   queued: z.number(), start: z.number(), end: z.number(), kind,
@@ -16,11 +22,15 @@ export const span = z.object({
   tokens: z.number().nullable(), code: z.number().nullable(), cmd: z.string(), cwd: z.string().nullable(), note: z.string().nullable(),
   /** The wrapper's pid and its lock's `since`, for a running or waiting run (what a cancel or stop names). */
   pid: z.number().nullable(), since: z.string().nullable(),
+  /** A waiting run that may also take a free node slot. */
+  node: z.boolean().optional(),
+  eta: eta.nullable().optional(),
 })
 
 export const statusView = z.object({
   now: z.number(),
-  mac: z.object({ cores: z.number(), tokens: z.number(), used: z.number(), load: z.number().nullable(), memFree: z.number().nullable() }).nullable(),
+  /** `lane`: tokens only small runs may take. */
+  mac: z.object({ cores: z.number(), tokens: z.number(), used: z.number(), load: z.number().nullable(), memFree: z.number().nullable(), lane: z.number().optional() }).nullable(),
   remote: z.object({ host: z.string(), slots: z.number(), down: z.boolean(), load: z.number().nullable(), cores: z.number().nullable() }).nullable(),
   /** Running and waiting runs, and runs that ended in the last fifteen minutes. */
   spans: z.array(span),
@@ -31,6 +41,7 @@ export type StatusView = z.infer<typeof statusView>
 export type LoggedRun = z.infer<typeof logged>
 export type Kind = z.infer<typeof kind>
 export type Span = z.infer<typeof span>
+export type Eta = z.infer<typeof eta>
 
 export const statusRpc = defineRpc({ name: 'status.read', input: z.object({}), output: statusView })
 

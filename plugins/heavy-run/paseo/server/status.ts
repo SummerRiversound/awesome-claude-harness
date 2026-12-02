@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { hourSummary, parseRuns, type StatusView } from '../shared/status'
+import { withEta } from '../shared/eta'
 import { toSpans } from '../shared/view'
 
 const CACHE = join(homedir(), '.claude', 'plugins', 'cache', 'awesome-claude-harness', 'heavy-run')
@@ -44,14 +45,15 @@ export async function loadStatus(): Promise<StatusView> {
     const r = s.remote
     const macLoad = s.load?.[0] ?? null
     const nodeLoad = r && !r.down ? (r.load?.[0] ?? null) : null
-    return {
+    const view: StatusView = {
       now,
-      mac: { cores: s.cores, tokens: s.tokens, used: s.tokens_in_use, load: macLoad, memFree: s.mem_free ?? null },
+      mac: { cores: s.cores, tokens: s.tokens, used: s.tokens_in_use, load: macLoad, memFree: s.mem_free ?? null, lane: s.small_lane ?? 0 },
       remote: r ? { host: r.host, slots: r.slots, down: r.down, load: nodeLoad, cores: r.cores ?? null } : null,
       spans: toSpans(runs, { holders: s.holders, waiting: s.waiting, node: r?.running ?? [], host: r?.host ?? null }, now),
       hour: hourSummary(runs, now),
       error: null,
     }
+    return { ...view, spans: withEta(view, runs) }
   } catch (e) {
     return empty(`heavy-run --status failed: ${(e as Error).message.slice(0, 200)}`)
   }
