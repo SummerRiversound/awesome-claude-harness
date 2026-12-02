@@ -1,0 +1,228 @@
+import { Icon } from '@getpaseo/plugin/client/ui'
+import { type ReactNode, useState } from 'react'
+import { Pressable, Text, View } from 'react-native'
+import type { Kind, Span } from '../shared/status'
+import { duration } from '../shared/view'
+
+export type Colors = {
+  surface0: string; surface1: string; surface2: string; border: string; foreground: string; foregroundMuted: string
+  accent: string; accentForeground: string; statusSuccess: string; statusWarning: string; statusDanger: string
+}
+export type T = (key: string, args?: Record<string, unknown>) => string
+export type Tone = 'good' | 'warn' | 'bad'
+
+export const KINDS: Kind[] = ['test', 'check', 'lint', 'git', 'other']
+// Slots 1-5 of a colour-blind-safe categorical palette, light and dark steps.
+export const KIND_COLOR: Record<Kind, [string, string]> = {
+  test: ['#257de0', '#338ced'], check: ['#f47230', '#e76624'], lint: ['#00b894', '#00a888'], git: ['#f2a600', '#d28e05'], other: ['#ee7fac', '#e24d8b'],
+}
+export const KIND_ICON: Record<Kind, string> = { test: 'FlaskConical', check: 'FileCode2', lint: 'SearchCheck', git: 'GitCommitHorizontal', other: 'Terminal' }
+export const TONE_ICON: Record<Tone, string> = { good: 'CircleCheck', warn: 'TriangleAlert', bad: 'OctagonX' }
+export const NUM = { fontVariant: ['tabular-nums' as const] }
+
+/** Relative luminance of a #rrggbb colour; other formats count as dark. */
+export function luminance(hex: string): number {
+  const m = hex.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i)
+  if (!m) return 0
+  const [r, g, b] = m.slice(1).map(h => {
+    const v = parseInt(h, 16) / 255
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+export interface Ctx { c: Colors; t: T; dark: boolean; now: number }
+export const kindColor = (x: Ctx, k: Kind) => KIND_COLOR[k][x.dark ? 1 : 0]
+export const inkOn = (bg: string) => (luminance(bg) > 0.4 ? '#191919' : '#ffffff')
+export const dur = (x: Ctx, sec: number) => { const [u, n] = duration(sec); return x.t(`d.${u}`, { n }) }
+export const project = (cwd: string | null) => cwd?.split('/').pop() ?? ''
+/** A command without its long temp paths and redirections, for a tooltip. */
+export const shortCmd = (cmd: string) => cmd.replace(/\s*\d?>>?&?\s*\S+/g, '').replace(/\/(?:private\/)?tmp\/\S+\/([^/\s]+)/g, '…/$1').replace(/\s+/g, ' ').trim()
+export const toneColor = (c: Colors, tone: Tone) => (tone === 'good' ? c.statusSuccess : tone === 'warn' ? c.statusWarning : c.statusDanger)
+export const loadTone = (d: number | null): Tone => (d == null || d < 0.8 ? 'good' : d <= 1.2 ? 'warn' : 'bad')
+
+/** Hover (or tap, on touch) shows a bubble above the child, or below it near the top of the screen. */
+export function Tip({ x, content, align = 'left', below, style, children }: {
+  x: Ctx; content: ReactNode; align?: 'left' | 'right'; below?: boolean; style?: object; children?: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Pressable onHoverIn={() => setOpen(true)} onHoverOut={() => setOpen(false)} onPress={() => setOpen(o => !o)}
+      style={[style, open ? { zIndex: 50 } : null]}>
+      {children}
+      {open ? (
+        <View style={{
+          position: 'absolute', [below ? 'top' : 'bottom']: '100%', [below ? 'marginTop' : 'marginBottom']: 6, [align]: 0,
+          width: 280, zIndex: 50, pointerEvents: 'none',
+          backgroundColor: x.c.surface2, borderColor: x.c.border, borderWidth: 1, borderRadius: 10, paddingVertical: 10, paddingHorizontal: 12, gap: 4,
+          boxShadow: '0 6px 20px rgba(0,0,0,0.28)',
+        }}>{typeof content === 'string' ? <Text style={{ color: x.c.foreground, fontSize: 12, lineHeight: 17 }}>{content}</Text> : content}</View>
+      ) : null}
+    </Pressable>
+  )
+}
+
+export const Why = ({ x, text, align = 'left', below }: { x: Ctx; text: string; align?: 'left' | 'right'; below?: boolean }) => (
+  <Tip x={x} content={text} align={align} below={below} style={{ padding: 2 }}>
+    <Icon name="Info" size={14} color={x.c.foregroundMuted} />
+  </Tip>
+)
+
+export function KindBadge({ x, kind, size = 22 }: { x: Ctx; kind: Kind; size?: number }) {
+  const bg = kindColor(x, kind)
+  return (
+    <View style={{ width: size, height: size, borderRadius: 6, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
+      <Icon name={KIND_ICON[kind]} size={Math.round(size * 0.6)} color={inkOn(bg)} />
+    </View>
+  )
+}
+
+export function RunTip({ x, s }: { x: Ctx; s: Span }) {
+  const waited = (s.start - s.queued) / 1000
+  const ran = (s.end - s.start) / 1000
+  const where = s.state === 'waiting' ? null : s.where === 'local' ? x.t('tip.here') : x.t('tip.on', { host: s.where })
+  const timing = s.state === 'waiting' ? [x.t('tip.waiting', { d: dur(x, (x.now - s.queued) / 1000) })]
+    : [waited >= 1 ? x.t('tip.waited', { d: dur(x, waited) }) : null, x.t(s.state === 'running' ? 'tip.running' : 'tip.ran', { d: dur(x, ran) })]
+  return (
+    <>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <KindBadge x={x} kind={s.kind} size={20} />
+        <Text style={{ color: x.c.foreground, fontSize: 13, fontWeight: '600' }}>{x.t(`kind.${s.kind}`)}</Text>
+        {s.tokens ? <Text style={{ color: x.c.foregroundMuted, fontSize: 12 }}>{x.t('tip.slots', { n: s.tokens })}</Text> : null}
+      </View>
+      {project(s.cwd) ? <Text numberOfLines={1} style={{ color: x.c.foreground, fontSize: 12 }}>{project(s.cwd)}</Text> : null}
+      <Text style={{ color: x.c.foregroundMuted, fontSize: 12, ...NUM }}>{[where, ...timing].filter(Boolean).join(' · ')}</Text>
+      {s.state === 'done' ? (
+        <Text style={{ color: s.code ? x.c.statusDanger : x.c.statusSuccess, fontSize: 12 }}>{s.code ? x.t('tip.failed', { code: s.code }) : x.t('tip.ok')}</Text>
+      ) : null}
+      <Text numberOfLines={3} style={{ color: x.c.foregroundMuted, fontSize: 11, fontFamily: 'Menlo' }}>{shortCmd(s.cmd)}</Text>
+      {s.note ? <Text style={{ color: x.c.statusWarning, fontSize: 11 }}>{s.note}</Text> : null}
+    </>
+  )
+}
+
+export function Panel({ x, icon, title, right, children, flex }: { x: Ctx; icon: string; title: ReactNode; right?: ReactNode; children: ReactNode; flex?: boolean }) {
+  return (
+    <View style={{ flex: flex ? 1 : undefined, minWidth: 300, backgroundColor: x.c.surface1, borderColor: x.c.border, borderWidth: 1, borderRadius: 12, padding: 18, gap: 18 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Icon name={icon} size={17} color={x.c.foreground} />
+        <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}>{title}</View>
+        {right}
+      </View>
+      {children}
+    </View>
+  )
+}
+
+export const Title = ({ x, children }: { x: Ctx; children: ReactNode }) =>
+  <Text style={{ color: x.c.foreground, fontSize: 15, fontWeight: '600' }}>{children}</Text>
+
+export function Pill({ x, tone, label }: { x: Ctx; tone: Tone; label: string }) {
+  const col = toneColor(x.c, tone)
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999, backgroundColor: x.c.surface2 }}>
+      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: col }} />
+      <Text style={{ color: x.c.foreground, fontSize: 12, fontWeight: '500' }}>{label}</Text>
+    </View>
+  )
+}
+
+
+export const fmtBytes = (b: number) => {
+  const g = b / 2 ** 30
+  return g >= 10 ? `${Math.round(g)} GB` : g >= 1 ? `${g.toFixed(1)} GB` : `${Math.round(b / 2 ** 20)} MB`
+}
+
+/** Severity of a share against two thresholds. */
+export const level = (v: number | null | undefined, warn: number, bad: number): Tone => (v == null || v < warn ? 'good' : v < bad ? 'warn' : 'bad')
+
+export function Segmented<V extends string>({ x, options, value, onChange }: {
+  x: Ctx; options: { value: V; label: string; icon?: string }[]; value: V; onChange: (v: V) => void
+}) {
+  return (
+    <View style={{ flexDirection: 'row', padding: 2, borderRadius: 8, backgroundColor: x.c.surface2 }}>
+      {options.map(o => {
+        const on = o.value === value
+        return (
+          <Pressable key={o.value} accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => onChange(o.value)}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6,
+              backgroundColor: on ? x.c.surface0 : 'transparent', borderWidth: on ? 1 : 0, borderColor: x.c.border }}>
+            {o.icon ? <Icon name={o.icon} size={13} color={on ? x.c.foreground : x.c.foregroundMuted} /> : null}
+            <Text style={{ color: on ? x.c.foreground : x.c.foregroundMuted, fontSize: 12, fontWeight: on ? '600' : '400' }}>{o.label}</Text>
+          </Pressable>
+        )
+      })}
+    </View>
+  )
+}
+
+export function Meter({ x, value, tone, height = 5 }: { x: Ctx; value: number | null; tone: Tone; height?: number }) {
+  return (
+    <View style={{ height, borderRadius: height / 2, backgroundColor: x.c.surface2, overflow: 'hidden' }}>
+      <View style={{ width: `${Math.max(0, Math.min(1, value ?? 0)) * 100}%`, height, borderRadius: height / 2, backgroundColor: toneColor(x.c, tone) }} />
+    </View>
+  )
+}
+
+export interface Layer { label: string; color: string; values: (number | null)[] }
+
+/**
+ * Columns over time, stacked when given several layers, scaled to `max`. The pointer position (shared through
+ * `hoverT`, so charts side by side follow one another) draws a crosshair and a readout of every layer.
+ */
+export function Chart({ x, times, layers, max = 1, height = 72, hoverT, onHover, format, guide, from, to }: {
+  x: Ctx; times: number[]; layers: Layer[]; max?: number; height?: number; hoverT: number | null; onHover: (t: number | null) => void
+  format: (v: number) => string; guide?: number; from: string; to: string
+}) {
+  const [width, setWidth] = useState(0)
+  const n = times.length
+  const at = (px: number) => (n && width ? Math.max(0, Math.min(n - 1, Math.floor((px / width) * n))) : null)
+  let i: number | null = null
+  if (hoverT != null && n) {
+    i = 0
+    for (let k = 1; k < n; k++) if (Math.abs(times[k] - hoverT) < Math.abs(times[i] - hoverT)) i = k
+  }
+  const move = (e: { nativeEvent: { offsetX?: number; locationX?: number } }) => {
+    const k = at(e.nativeEvent.offsetX ?? e.nativeEvent.locationX ?? 0)
+    onHover(k == null ? null : times[k])
+  }
+  return (
+    <View style={{ gap: 4 }}>
+      <View onLayout={e => setWidth(e.nativeEvent.layout.width)} style={{ height, flexDirection: 'row', alignItems: 'flex-end', gap: 1 }}
+        onPointerMove={move} onPointerDown={move} onPointerLeave={() => onHover(null)}>
+        {guide != null ? <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: `${(guide / max) * 100}%`, borderTopWidth: 1, borderStyle: 'dashed', borderColor: x.c.border }} /> : null}
+        {n === 0 ? <Text style={{ color: x.c.foregroundMuted, fontSize: 12, alignSelf: 'center' }}>…</Text> : null}
+        {times.map((_, k) => (
+          <View key={k} pointerEvents="none" style={{ flex: 1, height: '100%', flexDirection: 'column-reverse', gap: 1, opacity: i == null || i === k ? 1 : 0.55 }}>
+            {layers.map(l => {
+              const v = l.values[k]
+              return v ? <View key={l.label} style={{ height: `${Math.min(100, (v / max) * 100)}%`, backgroundColor: l.color, borderRadius: 1.5 }} /> : null
+            })}
+          </View>
+        ))}
+        {i != null ? (
+          <>
+            <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, left: `${((i + 0.5) / n) * 100}%`, width: 1, backgroundColor: x.c.foreground, opacity: 0.6 }} />
+            <View pointerEvents="none" style={{
+              position: 'absolute', top: -6, [i > n / 2 ? 'right' : 'left']: `${(i > n / 2 ? (n - i + 0.5) / n : (i + 0.5) / n) * 100 + 1}%`,
+              backgroundColor: x.c.surface2, borderColor: x.c.border, borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5, gap: 2,
+              boxShadow: '0 4px 14px rgba(0,0,0,0.25)', zIndex: 5,
+            }}>
+              <Text style={{ color: x.c.foregroundMuted, fontSize: 11, ...NUM }}>{new Date(times[i]).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</Text>
+              {layers.map(l => (
+                <View key={l.label} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <View style={{ width: 8, height: 8, borderRadius: 2, backgroundColor: l.color }} />
+                  <Text style={{ color: x.c.foreground, fontSize: 12, ...NUM }}>{l.label} {l.values[i] == null ? '–' : format(l.values[i]!)}</Text>
+                </View>
+              ))}
+            </View>
+          </>
+        ) : null}
+      </View>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ color: x.c.foregroundMuted, fontSize: 11 }}>{from}</Text>
+        <Text style={{ color: x.c.foregroundMuted, fontSize: 11 }}>{to}</Text>
+      </View>
+    </View>
+  )
+}

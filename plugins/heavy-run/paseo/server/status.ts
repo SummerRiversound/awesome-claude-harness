@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { hourSummary, parseRuns, type StatusView } from '../shared/status'
-import { demand, pushSample, toSpans } from '../shared/view'
+import { toSpans } from '../shared/view'
 
 const CACHE = join(homedir(), '.claude', 'plugins', 'cache', 'awesome-claude-harness', 'heavy-run')
 
@@ -31,12 +31,9 @@ function tail(path: string): string {
   return size > 200_000 ? text.slice(-200_000) : text
 }
 
-let history: StatusView['history'] = []
-
 const empty = (error: string): StatusView =>
-  ({ now: Date.now(), mac: null, remote: null, history, spans: [], hour: hourSummary([], Date.now()), error })
+  ({ now: Date.now(), mac: null, remote: null, spans: [], hour: hourSummary([], Date.now()), error })
 
-/** Each poll (the sidebar polls every five seconds while Paseo is open) also records a load sample. */
 export async function loadStatus(): Promise<StatusView> {
   const bin = heavyRunPath()
   if (!bin) return empty('heavy-run is not installed')
@@ -47,12 +44,10 @@ export async function loadStatus(): Promise<StatusView> {
     const r = s.remote
     const macLoad = s.load?.[0] ?? null
     const nodeLoad = r && !r.down ? (r.load?.[0] ?? null) : null
-    history = pushSample(history, { t: now, mac: demand(macLoad, s.cores), node: demand(nodeLoad, r?.cores) })
     return {
       now,
       mac: { cores: s.cores, tokens: s.tokens, used: s.tokens_in_use, load: macLoad, memFree: s.mem_free ?? null },
       remote: r ? { host: r.host, slots: r.slots, down: r.down, load: nodeLoad, cores: r.cores ?? null } : null,
-      history,
       spans: toSpans(runs, { holders: s.holders, waiting: s.waiting, node: r?.running ?? [], host: r?.host ?? null }, now),
       hour: hourSummary(runs, now),
       error: null,

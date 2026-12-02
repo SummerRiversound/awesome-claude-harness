@@ -20,8 +20,6 @@ export const statusView = z.object({
   now: z.number(),
   mac: z.object({ cores: z.number(), tokens: z.number(), used: z.number(), load: z.number().nullable(), memFree: z.number().nullable() }).nullable(),
   remote: z.object({ host: z.string(), slots: z.number(), down: z.boolean(), load: z.number().nullable(), cores: z.number().nullable() }).nullable(),
-  /** Load over cores, one sample per poll, the last ten minutes. */
-  history: z.array(z.object({ t: z.number(), mac: z.number().nullable(), node: z.number().nullable() })),
   /** Running and waiting runs, and runs that ended in the last fifteen minutes. */
   spans: z.array(span),
   hour: z.object({ runs: z.number(), onNode: z.number(), fellBack: z.number(), medianWait: z.number().nullable() }),
