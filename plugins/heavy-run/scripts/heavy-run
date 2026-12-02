@@ -511,16 +511,63 @@ def snapshot(top):
         os.remove(idx)
 
 
-def remote_plan(argv, label):
-    """What to run on the node and where it lives here, or None when this check stays here."""
-    conf = remote_conf()
-    m = REMOTE_SPLIT.fullmatch(label if len(argv) == 1 else shlex.join(argv)) if conf else None
-    if not m or not REMOTE_OK.match(m["cmd"].strip()) or REMOTE_NO.search(" " + m["cmd"]):
+def top_level_steps(text):
+    """`text` cut at top-level `;`, `&&`, `||` and newlines, as alternating [step, separator, step, ...];
+    None when quoting or nesting makes the cut unsafe (a heredoc, an unclosed quote or subshell)."""
+    if "<<" in text:
         return None
+    out, cur, quote, depth, i = [], "", None, 0, 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            cur += ch
+            if ch == "\\" and quote == '"' and i + 1 < len(text):
+                cur, i = cur + text[i + 1], i + 1
+            elif ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote, cur = ch, cur + ch
+        elif ch == "(":
+            depth, cur = depth + 1, cur + ch
+        elif ch == ")":
+            depth, cur = depth - 1, cur + ch
+        elif depth == 0 and (text.startswith("&&", i) or text.startswith("||", i)):
+            out += [cur, text[i:i + 2]]
+            cur, i = "", i + 1
+        elif depth == 0 and ch in ";\n":
+            out += [cur, ch]
+            cur = ""
+        else:
+            cur += ch
+        i += 1
+    return None if quote or depth else out + [cur]
+
+
+def remote_plan(argv, label):
+    """What to run on the node and where it lives here, or None when this check stays here. One step of a
+    chain may go: the check, while the light steps around it (echo, tail, rg on its log) run here."""
+    conf = remote_conf()
+    steps = top_level_steps(label if len(argv) == 1 else shlex.join(argv)) if conf else None
+    if not steps:
+        return None
+    found = None
+    for i in range(0, len(steps), 2):
+        step = steps[i]
+        m = REMOTE_SPLIT.fullmatch(step)
+        if m and REMOTE_OK.match(m["cmd"].strip()) and not REMOTE_NO.search(" " + m["cmd"]):
+            if found is not None:
+                return None  # two checks: one would run here without tokens
+            found = i, m
+        elif TOOL.search(step) or re.match(r"\s*cd\b", step):
+            return None  # another heavy step, or a cd that moves the check
+    if found is None:
+        return None
+    i, m = found
     top = git_out("rev-parse", "--show-toplevel")
     if not top or not os.path.isfile(os.path.join(top, "package-lock.json")):
         return None
-    return {"conf": conf, "cmd": m["cmd"].strip(), "rest": m["rest"], "top": top}
+    return {"conf": conf, "cmd": m["cmd"].strip(), "rest": m["rest"], "top": top,
+            "before": "".join(steps[:i]), "after": "".join(steps[i + 1:])}
 
 
 def remote_slot(plan, label):
@@ -572,7 +619,8 @@ def remote_exec(plan, fd, slot, label, t0):
                   f"VITEST_MIN_FORKS=1 {plan['cmd']}")
         say(f"running on {host} (slot {slot}, {n} workers)")
         t1 = time.time()
-        child = subprocess.Popen(["bash", "-c", shlex.join(ssh + [host, f"bash -lc {shlex.quote(script)}"]) + plan["rest"]],
+        line = plan["before"] + shlex.join(ssh + [host, f"bash -lc {shlex.quote(script)}"]) + plan["rest"] + plan["after"]
+        child = subprocess.Popen(["bash", "-c", line],
                                  start_new_session=True)
 
         def on_signal(signum, _frame):
