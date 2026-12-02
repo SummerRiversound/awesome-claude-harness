@@ -31,11 +31,6 @@ export function sinceMs(since: string | null | undefined, now: number): number |
   return t > now + 60_000 ? t - 86_400_000 : t
 }
 
-/** CPU demand as a share of the cores: 1 is every core busy, 2 is twice what the machine can run. */
-export function demand(load: number | null | undefined, cores: number | null | undefined): number | null {
-  return load == null || !cores ? null : load / cores
-}
-
 /** A lock file's entry as heavy-run --status --json prints it. */
 export interface Live { tokens?: number | null; held?: number | null; cmd?: string | null; cwd?: string | null; since?: string | null }
 
@@ -63,13 +58,6 @@ export function toSpans(
   live.node.forEach(h => add(h, 'running', live.host ?? 'node'))
   live.waiting.forEach(h => add(h, 'waiting', 'queue'))
   return out
-}
-
-/** Appends a sample and keeps the last ten minutes; a sample closer than 4 s to the last one replaces it. */
-export function pushSample(history: StatusView['history'], sample: StatusView['history'][number]): StatusView['history'] {
-  const last = history[history.length - 1]
-  const kept = last && sample.t - last.t < 4_000 ? history.slice(0, -1) : history
-  return [...kept, sample].filter(s => s.t >= sample.t - 10 * 60_000)
 }
 
 /** Where a 0..max value sits on a bar, in percent, clamped. */
@@ -101,9 +89,10 @@ export function situation(s: StatusView): Situation {
   return { ...base, key: running ? 'calm' : 'idle', tone: 'good' }
 }
 
-/** Seconds as the unit a person would say: under 90 s in seconds, under 90 min in minutes, else hours. */
-export function duration(sec: number): ['sec' | 'min' | 'hour', number] {
+/** Seconds as the unit a person would say: under 90 s in seconds, under 90 min in minutes, under 36 h in hours, else days. */
+export function duration(sec: number): ['sec' | 'min' | 'hour' | 'day', number] {
   if (sec < 90) return ['sec', Math.round(sec)]
   if (sec < 5400) return ['min', Math.round(sec / 60)]
-  return ['hour', Math.round(sec / 360) / 10]
+  if (sec < 129_600) return ['hour', Math.round(sec / 360) / 10]
+  return ['day', Math.round(sec / 8640) / 10]
 }

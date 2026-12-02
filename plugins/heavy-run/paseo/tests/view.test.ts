@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { StatusView } from '../shared/status'
-import { demand, duration, kindOf, packRows, pushSample, sinceMs, situation, toSpans, type Span } from '../shared/view'
+import { duration, kindOf, packRows, sinceMs, situation, toSpans, type Span } from '../shared/view'
 
 test('a run is coloured by what it does', () => {
   assert.equal(kindOf('npm run type-check > /tmp/tc.log 2>&1'), 'check')
@@ -28,12 +28,6 @@ test('a lock time later than now is from yesterday', () => {
   assert.equal(sinceMs('?', now), null)
 })
 
-test('demand is load over cores and unknown without either', () => {
-  assert.equal(demand(20, 10), 2)
-  assert.equal(demand(null, 10), null)
-  assert.equal(demand(3, null), null)
-})
-
 test('the timeline keeps runs that ended in the window and adds what runs and waits now', () => {
   const now = new Date(2026, 11, 2, 12, 0, 0).getTime()
   const run = (start: string, waited: number, ran: number) =>
@@ -50,19 +44,10 @@ test('the timeline keeps runs that ended in the window and adds what runs and wa
   assert.equal(spans[3].end - spans[3].queued, 60_000)
 })
 
-test('load history keeps ten minutes and folds samples closer than four seconds', () => {
-  let h = pushSample([], { t: 0, mac: 1, node: null })
-  h = pushSample(h, { t: 2_000, mac: 2, node: null })
-  h = pushSample(h, { t: 7_000, mac: 3, node: null })
-  assert.deepEqual(h.map(s => s.mac), [2, 3])
-  h = pushSample(h, { t: 11 * 60_000, mac: 4, node: null })
-  assert.deepEqual(h.map(s => s.mac), [4])
-})
-
 const view = (over: Partial<StatusView>): StatusView => ({
   now: 1_000_000, mac: { cores: 10, tokens: 9, used: 0, load: 2, memFree: 50 },
   remote: { host: 'wsl', slots: 3, down: false, load: 1, cores: 12 },
-  history: [], spans: [], hour: { runs: 0, onNode: 0, fellBack: 0, medianWait: null }, error: null, ...over,
+  spans: [], hour: { runs: 0, onNode: 0, fellBack: 0, medianWait: null }, error: null, ...over,
 })
 const live = (state: Span['state'], where: string, queued = 0): Span =>
   ({ queued, start: queued, end: 1_000_000, kind: 'test', state, where, tokens: 3, code: null, cmd: 'npm test', cwd: null, note: null })
@@ -81,4 +66,5 @@ test('durations pick the unit a person would say', () => {
   assert.deepEqual(duration(42), ['sec', 42])
   assert.deepEqual(duration(150), ['min', 3])
   assert.deepEqual(duration(5400), ['hour', 1.5])
+  assert.deepEqual(duration(366.5 * 3600), ['day', 15.3])
 })
