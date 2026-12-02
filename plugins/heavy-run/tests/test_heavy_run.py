@@ -630,6 +630,14 @@ class RemoteTest(unittest.TestCase):
             os.close(fd)
         self.assertIn("running on node", p.stderr)
 
+    def test_a_check_inside_a_script_goes_to_the_node_on_its_own(self):
+        with open(os.path.join(self.repo, "check.sh"), "w") as f:
+            f.write("echo here > here.txt\nnpm run type-check > out.txt 2>&1\n")
+        p, out = self.run_here("bash check.sh")
+        self.assertIn("running on node", out)  # the step's own stderr goes where the script sends it
+        self.assertIn(os.path.join(".cache", "heavy-run-remote", "proj"), out)
+        self.assertTrue(os.path.exists(os.path.join(self.repo, "here.txt")))  # the light step ran here
+
     def test_status_json_shows_the_node(self):
         with open(self.conf, "w") as f:
             f.write("host=node\nslots=2\n")
@@ -638,6 +646,89 @@ class RemoteTest(unittest.TestCase):
         s = json.loads(subprocess.run([RUN, "--status", "--json"], capture_output=True, text=True, env=env).stdout)
         self.assertEqual((s["remote"]["host"], s["remote"]["slots"], s["remote"]["running"]), ("node", 2, []))
         self.assertTrue(s["runs_log"].endswith("runs.jsonl"))
+
+
+class ScriptStepsTest(unittest.TestCase):
+    """A script runs without tokens; each heavy step in it queues on its own."""
+
+    def setUp(self):
+        self.dir = os.path.realpath(tempfile.mkdtemp())
+        self.tokens = os.path.join(self.dir, "tokens")
+        os.makedirs(self.tokens)
+        self.bin = os.path.join(self.dir, "bin")
+        os.makedirs(self.bin)
+        make_hook(os.path.join(self.bin, "vitest"), "#!/bin/sh\necho ran > vitest.txt\nexit 4\n")
+        self.env = dict(BASE, PATH=f"{self.bin}:{os.environ['PATH']}", HEAVY_DIR=self.tokens, HEAVY_TOKENS="3",
+                        HEAVY_BIG="3", HEAVY_SMALL_LANE="0", HEAVY_MEM_MIN="0", HEAVY_WAIT_MAX="30",
+                        HEAVY_REMOTE_CONF=os.path.join(self.dir, "none"))
+
+    def script(self, body):
+        with open(os.path.join(self.dir, "s.sh"), "w") as f:
+            f.write(body)
+
+    def start(self):
+        return subprocess.Popen([RUN, "bash s.sh"], cwd=self.dir, env=self.env, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE, text=True)
+
+    def appears(self, name, seconds):
+        for _ in range(int(seconds * 10)):
+            if os.path.exists(os.path.join(self.dir, name)):
+                return True
+            time.sleep(0.1)
+        return False
+
+    def test_light_steps_run_at_once_and_only_the_heavy_step_waits(self):
+        self.script("echo light > light.txt\nvitest run\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = self.start()
+        try:
+            self.assertTrue(self.appears("light.txt", 5))  # the script did not wait for tokens
+            self.assertFalse(self.appears("vitest.txt", 1.5))  # its test run does
+        finally:
+            for fd in held:
+                os.close(fd)
+        _, err = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 4, err)  # the script's exit code, which is its last step's
+        with open(os.path.join(self.tokens, "runs.jsonl")) as f:
+            self.assertEqual([json.loads(l)["cmd"] for l in f], ["vitest run"])
+
+    def test_a_heavy_step_called_by_path_keeps_the_whole_script_waiting(self):
+        self.script(f"echo light > light.txt\n{self.bin}/vitest run\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = self.start()
+        try:
+            self.assertFalse(self.appears("light.txt", 1.5))
+        finally:
+            for fd in held:
+                os.close(fd)
+        p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 4)
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "vitest.txt")))
+
+    def test_a_commit_in_a_script_does_not_hold_the_script(self):
+        subprocess.run(["git", "init", "-q", self.dir], check=True)
+        make_hook(os.path.join(self.dir, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 0\n")
+        self.script("echo light > light.txt\ngit -c user.name=t -c user.email=t@t commit -q --allow-empty -m x\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        try:
+            p = self.start()
+            p.communicate(timeout=10)
+            self.assertEqual(p.returncode, 0)
+            self.assertTrue(os.path.exists(os.path.join(self.dir, "light.txt")))
+        finally:
+            for fd in held:
+                os.close(fd)
+
+    def test_a_light_call_of_a_step_tool_does_not_queue(self):
+        self.script("vitest --version\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        try:
+            p = self.start()
+            p.communicate(timeout=10)
+            self.assertEqual(p.returncode, 4)
+        finally:
+            for fd in held:
+                os.close(fd)
 
 
 def try_hold(path):

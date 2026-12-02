@@ -152,18 +152,114 @@ def need_of(label):
     return 1 if all(small(x) for x in segs) else BIG
 
 
+def guard():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("heavy_run_guard", GUARD)
+    g = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(g)
+    return g
+
+
 def hook_runs(seg, cwd):
     """Whether a git commit or push segment runs a repo hook, judged as the guard judges it.
     True when that cannot be told, so an unknown push stays big."""
     try:
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("heavy_run_guard", GUARD)
-        g = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(g)
+        g = guard()
         w, _ = g.strip_prefix(g.words_of(seg))
         return g.git_heavy(w, cwd) if w and os.path.basename(w[0]) == "git" else True
     except Exception:
         return True
+
+
+# Tools a script's heavy step may call by name. Run under a stand-in of each, a script holds no tokens itself:
+# every heavy step in it queues (and may go to the node) on its own, and the light ones never wait.
+STEP_TOOLS = ("npx", "npm", "pnpm", "yarn", "bunx", "vitest", "jest", "pytest", "pyright", "tsc", "eslint",
+              "prettier", "playwright", "mypy", "ruff", "uv")
+
+
+def stepwise(label):
+    """True when the command only runs a shell script whose every heavy step calls one of STEP_TOOLS by name.
+    A heavy step it cannot catch (a path such as .venv/bin/python -m pytest, a variable, a nested script)
+    keeps the whole script under one hold, as before."""
+    try:
+        g = guard()
+        segs = g.segments(g.strip_heredocs(label))
+        if len(segs) != 1:
+            return False
+        w, bypass = g.strip_prefix(g.words_of(re.sub(r"\d?>>?&?\s*\S+", "", segs[0])))
+        # `bash f` or `sh f` only: an executable called by path may be a tool that happens to be a shell script.
+        path = w and not bypass and os.path.basename(w[0]) in g.SHELLS and g.script_file(w, os.getcwd())
+        if not path:
+            return False
+        with open(path, errors="replace") as f:
+            body = g.strip_heredocs(f.read(256 * 1024))
+        for seg in g.segments(body):
+            if g.check(seg, os.getcwd())[0] and not COMMIT.search(seg):  # a commit's hook steps go through too
+                w, _ = g.strip_prefix(g.words_of(seg))
+                if not w or w[0] not in STEP_TOOLS:
+                    return False
+        return True
+    except Exception:
+        return False
+
+
+def step_dir():
+    """A folder of stand-ins, one per STEP_TOOLS name, each handing its command back to this wrapper."""
+    d = f"{DIR}/steps"
+    os.makedirs(d, exist_ok=True)
+    me = os.path.realpath(__file__)
+    for name in STEP_TOOLS:
+        body = f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(me)} --step {name} "$@"\n'
+        path = os.path.join(d, name)
+        try:
+            with open(path) as f:
+                if f.read() == body:
+                    continue
+        except OSError:
+            pass
+        tmp = f"{path}.{os.getpid()}"
+        with open(tmp, "w") as f:
+            f.write(body)
+        os.chmod(tmp, 0o755)
+        os.replace(tmp, path)
+    return d
+
+
+def run_steps(label):
+    """Runs the script without tokens, its STEP_TOOLS calls going through this wrapper one by one."""
+    d = step_dir()
+    env = dict(os.environ, PATH=d + os.pathsep + os.environ.get("PATH", ""), HEAVY_STEP_DIR=d)
+    print("[heavy-run] script: each heavy step queues on its own", file=sys.stderr, flush=True)
+    child = subprocess.Popen(["bash", "-c", label], env=env, start_new_session=True)
+
+    def on_signal(signum, _frame):
+        try:
+            os.killpg(child.pid, signal.SIGTERM)  # the steps' wrappers stop their own runs
+        except (ProcessLookupError, PermissionError):
+            pass
+        sys.exit(128 + signum)
+
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, on_signal)
+    code = child.wait()
+    sys.exit(128 - code if code < 0 else code)
+
+
+def run_step(argv):
+    """A STEP_TOOLS call from inside a script: queued like a command typed on its own, run directly when light."""
+    d = os.environ.get("HEAVY_STEP_DIR", f"{DIR}/steps")
+    os.environ["PATH"] = os.pathsep.join(x for x in os.environ.get("PATH", "").split(os.pathsep) if x != d)
+    try:
+        heavy = guard().check(shlex.join(argv), os.getcwd())[0]
+    except Exception:
+        heavy = True
+    if not heavy:
+        try:
+            os.execvp(argv[0], argv)
+        except FileNotFoundError:
+            print(f"[heavy-run] command not found: {argv[0]}", file=sys.stderr)
+            sys.exit(127)
+    run(argv)
 
 
 def holder(path):
@@ -649,6 +745,9 @@ def run(argv):
     label = argv[0] if shell else " ".join(argv)
     if re.match(r"\s*gh(\s|$)", label):
         sys.exit("[heavy-run] wrap only the heavy command itself, not gh")
+    script = argv[0] if shell else shlex.join(argv)
+    if stepwise(script):
+        run_steps(script)
     need, t0, note = need_of(label), time.time(), None
     plan = remote_plan(argv, label) if need == BIG else None
     if plan and remote_down():
@@ -724,6 +823,8 @@ def main():
         status("--json" in a[1:])
     elif a[0] == "--reap":
         reap("--kill" in a)
+    elif a[0] == "--step" and len(a) > 1:
+        run_step(a[1:])
     elif a[0] == "--size":
         print("small" if need_of(" ".join(a[1:])) == 1 else "big")
     else:
