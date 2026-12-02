@@ -12,10 +12,12 @@ export type T = (key: string, args?: Record<string, unknown>) => string
 export type Tone = 'good' | 'warn' | 'bad'
 
 export const KINDS: Kind[] = ['test', 'check', 'lint', 'git', 'other']
-// Slots 1-5 of a colour-blind-safe categorical palette, light and dark steps.
-export const KIND_COLOR: Record<Kind, [string, string]> = {
-  test: ['#257de0', '#338ced'], check: ['#f47230', '#e76624'], lint: ['#00b894', '#00a888'], git: ['#f2a600', '#d28e05'], other: ['#ee7fac', '#e24d8b'],
-}
+// A colour-blind-safe categorical palette in its fixed order, light and dark steps.
+export const PALETTE: [string, string][] = [
+  ['#257de0', '#338ced'], ['#f47230', '#e76624'], ['#00b894', '#00a888'], ['#f2a600', '#d28e05'],
+  ['#ee7fac', '#e24d8b'], ['#008a17', '#0aac23'], ['#6a4ce2', '#9887ef'], ['#ec4647', '#eb6263'],
+]
+export const KIND_COLOR: Record<Kind, [string, string]> = { test: PALETTE[0], check: PALETTE[1], lint: PALETTE[2], git: PALETTE[3], other: PALETTE[4] }
 export const KIND_ICON: Record<Kind, string> = { test: 'FlaskConical', check: 'FileCode2', lint: 'SearchCheck', git: 'GitCommitHorizontal', other: 'Terminal' }
 export const TONE_ICON: Record<Tone, string> = { good: 'CircleCheck', warn: 'TriangleAlert', bad: 'OctagonX' }
 export const NUM = { fontVariant: ['tabular-nums' as const] }
@@ -53,13 +55,17 @@ export const menuProps = (onMenu?: (at: Point) => void) => (onMenu ? {
   ...(Platform.OS === 'web' ? { onContextMenu: (e: { nativeEvent: object; preventDefault(): void }) => { e.preventDefault(); onMenu(pointOf(e)) } } : {}),
 } : {})
 
-/** Hover (or tap, on touch) shows a bubble above the child, or below it near the top of the screen; `onMenu` adds a context menu. */
-export function Tip({ x, content, align = 'left', below, style, onMenu, children }: {
-  x: Ctx; content: ReactNode; align?: 'left' | 'right'; below?: boolean; style?: object; onMenu?: (at: Point) => void; children?: ReactNode
+/**
+ * Hover (or tap, on touch) shows a bubble above the child, or below it near the top of the screen; `onMenu` adds a context
+ * menu. Given `onPress`, a press acts instead and a long press shows the bubble.
+ */
+export function Tip({ x, content, align = 'left', below, style, onMenu, onPress, children }: {
+  x: Ctx; content: ReactNode; align?: 'left' | 'right'; below?: boolean; style?: object; onMenu?: (at: Point) => void; onPress?: () => void; children?: ReactNode
 }) {
   const [open, setOpen] = useState(false)
   return (
-    <Pressable onHoverIn={() => setOpen(true)} onHoverOut={() => setOpen(false)} onPress={() => setOpen(o => !o)}
+    <Pressable onHoverIn={() => setOpen(true)} onHoverOut={() => setOpen(false)}
+      onPress={onPress ?? (() => setOpen(o => !o))} onLongPress={onPress ? () => setOpen(o => !o) : undefined}
       {...menuProps(onMenu && (at => { setOpen(false); onMenu(at) }))}
       style={[style, open ? { zIndex: 50 } : null]}>
       {children}

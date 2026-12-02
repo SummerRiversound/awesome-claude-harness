@@ -23,7 +23,7 @@ export function nodeHost(): string | null {
 
 // One kept-open connection: a fresh ssh to the node costs ~2.7 s, a reused one ~0.05 s. The socket lives in
 // ~/.ssh because macOS's per-user temp dir makes the path longer than a Unix socket allows.
-const SSH = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4', '-o', 'ControlMaster=auto', '-o', 'ControlPersist=600',
+export const SSH = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4', '-o', 'ControlMaster=auto', '-o', 'ControlPersist=600',
   '-o', `ControlPath=${join(homedir(), '.ssh', 'heavy-run-%C')}`]
 
 type Ticks = { busy: number; total: number }[]

@@ -32,4 +32,11 @@ The Runs tab reads the whole run log (up to a week) every 30 seconds while it is
 
 The ten-minute history is kept by the daemon from the polls, so it starts empty after a restart.
 
-It reads local files and runs heavy-run only; it sends nothing anywhere, and signals only a run you cancel or stop. Checking the node's load opens one ssh connection to it.
+The Processes tab shows the processes of this Mac or the node, read every five seconds while the tab is open:
+
+- Who is using the CPU and the memory, as two bars split by Paseo agent (the `PASEO_AGENT_ID` in a process's environment or its parent's; only that id is read), heavy-run run (its kind and project, and the agent that started it), Paseo, the OS and the rest. Hover a part for its top processes; press it to filter the table.
+- The processes: sortable columns, search by name, command or PID, filter chips, 50 rows at a time.
+- A process's menu (press, right-click or long-press): what it is (its owner, whether it is starting up, bursting, busy all along or holding memory, and whether it has left its agent's tree), stop with TERM, and force stop with KILL once TERM was ignored. Each asks to confirm; Paseo itself, the system and other users' processes cannot be stopped. The daemon checks again, at that moment, that the PID is still the same process.
+- A run whose heavy-run wrapper has exited but whose test or build processes are still running shows as left over, with one button that stops them.
+
+It reads local files and runs heavy-run and `ps` (and `lsof` for a few processes) only; it sends nothing anywhere, and signals only a run you cancel or stop or a process you stop. Checking the node opens one ssh connection to it, which also carries the stop signals you confirm.
