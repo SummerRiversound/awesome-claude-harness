@@ -32,7 +32,7 @@ export function sinceMs(since: string | null | undefined, now: number): number |
 }
 
 /** A lock file's entry as heavy-run --status --json prints it. */
-export interface Live { tokens?: number | null; held?: number | null; cmd?: string | null; cwd?: string | null; since?: string | null }
+export interface Live { pid?: number | null; tokens?: number | null; held?: number | null; cmd?: string | null; cwd?: string | null; since?: string | null }
 
 /** Logged runs that ended inside the window, plus what runs and waits now, as timeline spans. */
 export function toSpans(
@@ -47,12 +47,12 @@ export function toSpans(
     const start = queued + r.waited * 1000
     const end = start + r.ran * 1000
     if (Number.isNaN(queued) || end < now - windowMs) continue
-    out.push({ queued, start, end, kind: kindOf(r.cmd), state: 'done', where: r.host, tokens: r.host === 'local' ? r.tokens : null, code: r.code, cmd: r.cmd, cwd: r.cwd, note: r.note })
+    out.push({ queued, start, end, kind: kindOf(r.cmd), state: 'done', where: r.host, tokens: r.host === 'local' ? r.tokens : null, code: r.code, cmd: r.cmd, cwd: r.cwd, note: r.note, pid: null, since: null })
   }
   const add = (h: Live, state: Span['state'], where: string) => {
     const at = sinceMs(h.since, now) ?? now
     const cmd = h.cmd ?? '?'
-    out.push({ queued: at, start: state === 'waiting' ? now : at, end: now, kind: kindOf(cmd), state, where, tokens: h.held ?? h.tokens ?? null, code: null, cmd, cwd: h.cwd ?? null, note: null })
+    out.push({ queued: at, start: state === 'waiting' ? now : at, end: now, kind: kindOf(cmd), state, where, tokens: h.held ?? h.tokens ?? null, code: null, cmd, cwd: h.cwd ?? null, note: null, pid: h.pid ?? null, since: h.since ?? null })
   }
   live.holders.forEach(h => add(h, 'running', 'local'))
   live.node.forEach(h => add(h, 'running', live.host ?? 'node'))

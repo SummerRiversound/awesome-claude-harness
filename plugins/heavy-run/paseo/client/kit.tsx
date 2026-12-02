@@ -1,6 +1,6 @@
 import { Icon } from '@getpaseo/plugin/client/ui'
-import { type ReactNode, useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { type ReactNode, useEffect, useState } from 'react'
+import { Modal, Platform, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native'
 import type { Kind, Span } from '../shared/status'
 import { duration } from '../shared/view'
 
@@ -41,13 +41,26 @@ export const shortCmd = (cmd: string) => cmd.replace(/\s*\d?>>?&?\s*\S+/g, '').r
 export const toneColor = (c: Colors, tone: Tone) => (tone === 'good' ? c.statusSuccess : tone === 'warn' ? c.statusWarning : c.statusDanger)
 export const loadTone = (d: number | null): Tone => (d == null || d < 0.8 ? 'good' : d <= 1.2 ? 'warn' : 'bad')
 
-/** Hover (or tap, on touch) shows a bubble above the child, or below it near the top of the screen. */
-export function Tip({ x, content, align = 'left', below, style, children }: {
-  x: Ctx; content: ReactNode; align?: 'left' | 'right'; below?: boolean; style?: object; children?: ReactNode
+export type Point = { x: number; y: number }
+/** Where a press, long press or right click happened, in window coordinates. */
+export const pointOf = (e: { nativeEvent: object }): Point => {
+  const n = e.nativeEvent as { clientX?: number; clientY?: number; pageX?: number; pageY?: number }
+  return { x: n.clientX ?? n.pageX ?? 0, y: n.clientY ?? n.pageY ?? 0 }
+}
+/** Long press, and right click on the web, as one handler for a context menu. */
+export const menuProps = (onMenu?: (at: Point) => void) => (onMenu ? {
+  onLongPress: (e: { nativeEvent: object }) => onMenu(pointOf(e)),
+  ...(Platform.OS === 'web' ? { onContextMenu: (e: { nativeEvent: object; preventDefault(): void }) => { e.preventDefault(); onMenu(pointOf(e)) } } : {}),
+} : {})
+
+/** Hover (or tap, on touch) shows a bubble above the child, or below it near the top of the screen; `onMenu` adds a context menu. */
+export function Tip({ x, content, align = 'left', below, style, onMenu, children }: {
+  x: Ctx; content: ReactNode; align?: 'left' | 'right'; below?: boolean; style?: object; onMenu?: (at: Point) => void; children?: ReactNode
 }) {
   const [open, setOpen] = useState(false)
   return (
     <Pressable onHoverIn={() => setOpen(true)} onHoverOut={() => setOpen(false)} onPress={() => setOpen(o => !o)}
+      {...menuProps(onMenu && (at => { setOpen(false); onMenu(at) }))}
       style={[style, open ? { zIndex: 50 } : null]}>
       {children}
       {open ? (
@@ -170,9 +183,13 @@ export interface Layer { label: string; color: string; values: (number | null)[]
  * Columns over time, stacked when given several layers, scaled to `max`. The pointer position (shared through
  * `hoverT`, so charts side by side follow one another) draws a crosshair and a readout of every layer.
  */
-export function Chart({ x, times, layers, max = 1, height = 72, hoverT, onHover, format, guide, from, to }: {
+export function Chart({ x, times, layers, max = 1, height = 72, hoverT, onHover, format, guide, from, to, overlay, stamp }: {
   x: Ctx; times: number[]; layers: Layer[]; max?: number; height?: number; hoverT: number | null; onHover: (t: number | null) => void
   format: (v: number) => string; guide?: number; from: string; to: string
+  /** Draw the layers over one another from the baseline (first behind) instead of stacking them. */
+  overlay?: boolean
+  /** How the readout names a column's time; a clock time by default. */
+  stamp?: (t: number) => string
 }) {
   const [width, setWidth] = useState(0)
   const n = times.length
@@ -196,7 +213,8 @@ export function Chart({ x, times, layers, max = 1, height = 72, hoverT, onHover,
           <View key={k} pointerEvents="none" style={{ flex: 1, height: '100%', flexDirection: 'column-reverse', gap: 1, opacity: i == null || i === k ? 1 : 0.55 }}>
             {layers.map(l => {
               const v = l.values[k]
-              return v ? <View key={l.label} style={{ height: `${Math.min(100, (v / max) * 100)}%`, backgroundColor: l.color, borderRadius: 1.5 }} /> : null
+              return v ? <View key={l.label} style={{ height: `${Math.min(100, (v / max) * 100)}%`, backgroundColor: l.color, borderRadius: 1.5,
+                ...(overlay ? { position: 'absolute', bottom: 0, left: 0, right: 0 } : null) }} /> : null
             })}
           </View>
         ))}
@@ -208,7 +226,7 @@ export function Chart({ x, times, layers, max = 1, height = 72, hoverT, onHover,
               backgroundColor: x.c.surface2, borderColor: x.c.border, borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5, gap: 2,
               boxShadow: '0 4px 14px rgba(0,0,0,0.25)', zIndex: 5,
             }}>
-              <Text style={{ color: x.c.foregroundMuted, fontSize: 11, ...NUM }}>{new Date(times[i]).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</Text>
+              <Text style={{ color: x.c.foregroundMuted, fontSize: 11, ...NUM }}>{stamp ? stamp(times[i]) : new Date(times[i]).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</Text>
               {layers.map(l => (
                 <View key={l.label} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <View style={{ width: 8, height: 8, borderRadius: 2, backgroundColor: l.color }} />
@@ -224,5 +242,52 @@ export function Chart({ x, times, layers, max = 1, height = 72, hoverT, onHover,
         <Text style={{ color: x.c.foregroundMuted, fontSize: 11 }}>{to}</Text>
       </View>
     </View>
+  )
+}
+
+export interface MenuItem { icon: string; label: string; onPress: () => void; confirm?: string; checked?: boolean }
+
+/**
+ * A context menu at a point, closed by a press outside or Escape. An item with `confirm` asks again in red
+ * on the first press and runs on the second; the armed state drops back after 6 s.
+ */
+export function ContextMenu({ x, at, title, items, onClose }: { x: Ctx; at: Point | null; title?: string; items: MenuItem[]; onClose: () => void }) {
+  const [armed, setArmed] = useState<number | null>(null)
+  const win = useWindowDimensions()
+  useEffect(() => setArmed(null), [at])
+  useEffect(() => {
+    if (armed == null) return
+    const id = setTimeout(() => setArmed(null), 6_000)
+    return () => clearTimeout(id)
+  }, [armed])
+  if (!at) return null
+  const width = 260
+  const h = Math.min(win.height - 16, items.length * 36 + (title ? 30 : 0) + 12)
+  return (
+    <Modal transparent visible animationType="none" onRequestClose={onClose}>
+      <Pressable accessibilityRole="button" accessibilityLabel={x.t('menu.close')} onPress={onClose} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
+      <View accessibilityRole="menu" style={{
+        position: 'absolute', width, maxHeight: h, left: Math.max(8, Math.min(at.x, win.width - width - 8)), top: Math.max(8, Math.min(at.y, win.height - h - 8)),
+        backgroundColor: x.c.surface2, borderColor: x.c.border, borderWidth: 1, borderRadius: 10, padding: 6, gap: 2,
+        boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
+      }}>
+        {title ? <Text numberOfLines={1} style={{ color: x.c.foregroundMuted, fontSize: 12, paddingHorizontal: 8, paddingVertical: 6 }}>{title}</Text> : null}
+        <ScrollView contentContainerStyle={{ gap: 2 }}>
+        {items.map((it, i) => {
+          const on = armed === i
+          const col = on ? x.c.statusDanger : x.c.foreground
+          return (
+            <Pressable key={i} accessibilityRole="menuitem"
+              onPress={() => { if (it.confirm && !on) return setArmed(i); onClose(); it.onPress() }}
+              style={st => ({ flexDirection: 'row', alignItems: 'center', gap: 8, height: 34, paddingHorizontal: 8, borderRadius: 6,
+                backgroundColor: (st as { hovered?: boolean }).hovered || st.pressed ? x.c.surface1 : 'transparent' })}>
+              <Icon name={on ? 'TriangleAlert' : it.checked ? 'Check' : it.icon} size={15} color={on ? col : it.checked ? x.c.accent : x.c.foregroundMuted} />
+              <Text numberOfLines={1} style={{ flex: 1, color: col, fontSize: 13, fontWeight: on ? '600' : '400' }}>{on ? it.confirm : it.label}</Text>
+            </Pressable>
+          )
+        })}
+        </ScrollView>
+      </View>
+    </Modal>
   )
 }
