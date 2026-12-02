@@ -19,7 +19,7 @@ makes those commands share the cores instead.
 2. `heavy-run` takes tokens from one pool shared by every session (cores minus one). A whole
    suite, build or hook-running push takes 3; a run narrowed to a test file or test name (not `vitest related`, which can pull in much of the
    suite), a commit
-   (its hooks lint staged files) and a formatter or linter on named files (or on `$(cat list)` or
+   (its hooks lint staged files), a package install (`npm ci`, `pnpm install`) and a formatter or linter on named files (or on `$(cat list)` or
    `$(git diff --name-only ...)`) take 1; other git commands, and a commit or push with no hook to
    run, cost nothing. Two tokens are
    kept for those small runs, so a quick check never waits behind a queue of whole suites. When
