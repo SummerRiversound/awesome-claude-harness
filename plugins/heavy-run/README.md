@@ -45,7 +45,9 @@ makes those commands share the cores instead.
    a git snapshot; `npm ci` or `uv sync` runs there when the lock file changed, once per repository
    (its worktrees share it); the output streams back and the exit code is the check's. Ports this
    machine's Docker containers publish are forwarded to the same ports on the node, so a test that
-   needs the local database reaches it there too. Commands that write files (`--fix`, `-u`,
+   needs the local database reaches it there too. A check narrowed to a file takes a free token here
+   first and goes to the node only when it would otherwise wait; a repository whose install fails on
+   the node runs here for the next 30 minutes. Commands that write files (`--fix`, `-u`,
    `--write`, coverage), commits and pushes, and e2e runs stay on this machine, and so does every
    check when the node is off or fails to set up. A big check that has to wait takes whichever
    frees first, a node slot or the tokens here; a node that did not answer is skipped for two

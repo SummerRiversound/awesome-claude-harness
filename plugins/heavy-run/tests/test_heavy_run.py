@@ -488,7 +488,7 @@ cd "$HOME" && exec bash -c "$*"
 """
 # Stands in for uv: `sync` counts itself, `run <tool>` runs the project's check.
 FAKE_UV = """#!/bin/bash
-case "$1" in sync) mkdir -p .venv && echo synced >> .venv/synced;; run) exec node check.js;; esac
+case "$1" in sync) [ -f "$HOME/fail-sync" ] && exit 1; mkdir -p .venv && echo synced >> .venv/synced;; run) exec node check.js;; esac
 """
 CHECK_JS = """const fs = require('fs');
 const read = f => fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : 'no';
@@ -505,7 +505,7 @@ class RemoteTest(unittest.TestCase):
         os.makedirs(self.home)
         os.makedirs(self.repo)
         files = {"package.json": json.dumps({"name": "proj", "version": "1.0.0", "scripts": {
-                     "type-check": "node check.js", "lint": "node check.js"}}),
+                     "type-check": "node check.js", "lint": "node check.js", "test": "node check.js"}}),
                  "package-lock.json": json.dumps({"name": "proj", "version": "1.0.0", "lockfileVersion": 3,
                      "requires": True, "packages": {"": {"name": "proj", "version": "1.0.0"}}}),
                  "check.js": CHECK_JS, "a.txt": "committed", "gone.txt": "here", "code.txt": "3",
@@ -619,6 +619,28 @@ class RemoteTest(unittest.TestCase):
         p, out = self.run_here("uv run pytest > out.txt 2>&1")
         self.assertIn(os.path.join(".cache", "heavy-run-remote", "proj", "slot0"), out)
         self.assertEqual(self.synced(), 1)
+
+    def test_a_small_check_takes_a_free_token_here_and_the_node_only_when_it_would_wait(self):
+        p, out = self.run_here("npm run test -- a.test.js > out.txt 2>&1")
+        self.assertIn(f"cwd={self.repo} ", out)  # a token was free: no trip to the node
+        tokens = os.path.join(self.tmp, "tokens")
+        held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(3)]
+        try:
+            p, out = self.run_here("npm run test -- a.test.js > out.txt 2>&1")
+        finally:
+            for fd in held:
+                os.close(fd)
+        self.assertIn("running on node", p.stderr)
+        self.assertIn(os.path.join(".cache", "heavy-run-remote", "proj"), out)
+
+    def test_a_repository_whose_install_failed_on_the_node_runs_here_for_a_while(self):
+        self.add_uv_lock()
+        open(os.path.join(self.home, "fail-sync"), "w").close()
+        p, out = self.run_here("uv run pytest > out.txt 2>&1")
+        self.assertIn("setup on node failed", p.stderr)
+        p, out = self.run_here("uv run pytest > out.txt 2>&1")
+        self.assertNotIn("setup on node", p.stderr)  # not tried again
+        self.assertIn("failed recently", self.runs()[-1]["note"])
 
     def test_a_pytest_check_without_a_uv_lock_stays_here(self):
         p, _ = self.run_here("uv run pytest -q > out.txt 2>&1")
