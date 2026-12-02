@@ -1,0 +1,76 @@
+---
+name: runner-pool
+description: Check or tune how Claude sessions on this computer share CPU for tests, type checks and builds. Use when a run waits for tokens, when the user asks why tests are slow or who is running what, when the machine is overloaded by parallel sessions, or when setting up or tuning the runner-pool plugin (token count, memory floor, wait limit, shared service stack).
+---
+
+# runner-pool
+
+The plugin's hook rewrites every heavy Bash or Monitor command to run through `runner-pool` and
+notes it in the call's context; below the wrapper's full path is written as `runner-pool`. It denies
+a call only when wrapping would change what runs (a trailing `&`, or a command that already calls
+`runner-pool` in part), and then names the command to use.
+
+## How the sharing works
+
+The computer has one pool of tokens, cores minus one by default. A whole suite, build, e2e run or
+hook-running push takes 3 tokens and gets 3 worker processes; a run narrowed to test files or a name
+filter (not `vitest related` or `jest --findRelatedTests`), a commit (its hooks lint staged files) and prettier, eslint, ruff or markdownlint on named
+files (or on `$(cat list)` / `$(git diff --name-only ...)`) take 1 token and 1 worker; other git
+commands, and a commit or push with no hook to run, take none; an explicit `-n N` or `--workers N` takes N tokens (up to the
+tokens outside the lane). Playwright always counts as big. `runner-pool --size <command>` prints which
+size a command gets. Two tokens (the small-run lane) are kept for 1-token runs, so a small run
+starts at once while a lane token is free, even with big runs queued. Big runs wait in arrival
+order, and the first one waiting keeps each shared token as it frees up; with the lane full, a
+small run takes a shared token only when one is left over beyond that. This is the same model
+Kubernetes requests, the GNU make jobserver and Bazel's local resources use: admission counts
+declared shares, not live CPU readings, because two sessions reading "6 cores idle" at the same
+moment would both start and overload the machine. Live free memory is checked as a second gate.
+
+## Running a long suite
+
+Run a whole suite, e2e run or build with `run_in_background: true`; the hook raises the Bash
+timeout to 7200000 ms (Claude Code's maximum) and keeps your `run_in_background`, and you are
+woken when it ends. A foreground call
+is fine for a narrowed run. When the run ends or the call is stopped, everything it started is
+stopped too, including a server you started inside it with `&`.
+
+## When a run waits
+
+1. Run `runner-pool --status` to see who holds the tokens and since when.
+   Use `runner-pool --status --json` when a program reads the result, e.g. a parallel runner checking `tokens_free`.
+2. If you only need part of the suite, narrow it (a file path, `-t name`, `-k name`, `file::test`):
+   it then takes 1 token and usually starts at once.
+3. Otherwise wait. Do not split the suite into pieces to dodge the queue, and do not set
+   `RUNNER_POOL_BYPASS=1` unless the user asks.
+4. `runner-pool --reap` lists test workers whose parent died more than 30 minutes ago;
+   `--reap --kill` stops them. Ask before killing.
+
+## Other machines
+
+When the user has another machine (a desktop, a spare laptop, a server) reachable over ssh, attach it
+with `runner-pool --add-node <ssh host>`; repeat for each machine. It reports what the machine lacks
+(git, Node.js, uv, Rust, a C compiler) and for which checks; installing those is the user's step on that
+machine. Whole checks then go to a free node slot, and narrowed ones when they would otherwise wait.
+`runner-pool --status` shows each node's slots; `--remove-node <ssh host>` takes one off.
+
+## Settings (environment variables, in `settings.json` under `env`)
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `RUNNER_POOL_TOKENS` | cores minus 1 | Size of the shared pool |
+| `RUNNER_POOL_BIG` | 3 | Tokens and workers for a whole suite or build (at most the tokens outside the lane) |
+| `RUNNER_POOL_SMALL_LANE` | 2 | Tokens only 1-token runs may take; big runs hold at most the rest |
+| `RUNNER_POOL_MEM_MIN` | 15 | A new run waits while free memory is under this percent and someone else is running |
+| `RUNNER_POOL_WAIT_MAX` | 1800 | Seconds a run waits in total (service lock and tokens) before giving up with exit code 75 |
+| `RUNNER_POOL_SERVICE_PATTERN` | unset | Regex for commands that use one shared service stack (fixed container names or ports); they run one at a time |
+| `RUNNER_POOL_INNER_HOOK` | unset | Path of another Bash hook that should also check each command inside `runner-pool`; its deny or ask is passed on, its allow is not |
+| `RUNNER_POOL_SIZE` | guessed | `small` or `big` for one run, when the guess is wrong |
+
+Worker caps: vitest (`VITEST_MAX_WORKERS`, and the threads and forks caps for vitest 3 and older),
+pytest-xdist with `-n auto`, cargo and Rust tests, make (unless `MAKEFLAGS` already has `-j`) and
+gradle read variables; jest and Playwright read none, so `runner-pool -- jest ...` and
+`runner-pool -- playwright ...` get `--maxWorkers=N` or `--workers=N` added to their arguments.
+
+Also raise Claude Code's own Bash limit to its maximum, two hours, so a run can wait and then
+finish: `"BASH_MAX_TIMEOUT_MS": "7200000"`. It caps foreground calls, and background calls cannot
+run longer than two hours either. Sessions pick up `env` changes after a restart.

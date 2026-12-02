@@ -1,8 +1,0 @@
-{
-  "id": "heavy-run",
-  "name": "Heavy Run",
-  "description": "How the Claude sessions on this machine share CPU through heavy-run: tokens in use, the queue, the remote nodes, and recent runs.",
-  "requirements": {
-    "paseo": ">=0.18.2"
-  }
-}
