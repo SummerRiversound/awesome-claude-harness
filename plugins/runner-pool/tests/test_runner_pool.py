@@ -377,8 +377,12 @@ class TokenTest(unittest.TestCase):
         self.assertIn("retry", r.stderr)
 
     def test_tokens_stay_taken_when_the_wrapper_is_killed(self):
-        p = subprocess.Popen([RUN, "sleep 3"], env=dict(self.env, RUNNER_POOL_SIZE="big", RUNNER_POOL_BIG="3"))
-        time.sleep(0.8)
+        p = subprocess.Popen([RUN, "sleep 8"], env=dict(self.env, RUNNER_POOL_SIZE="big", RUNNER_POOL_BIG="3"))
+        for _ in range(100):  # until it holds them: a fixed pause loses the race on a busy machine
+            if json.loads(subprocess.run([RUN, "--status", "--json"], capture_output=True, text=True,
+                                         env=self.env).stdout)["tokens_in_use"] == 3:
+                break
+            time.sleep(0.1)
         p.kill()
         p.wait()
         r = subprocess.run([RUN, "true"], env=dict(self.env, RUNNER_POOL_WAIT_MAX="1"), capture_output=True)
@@ -526,6 +530,8 @@ class RemoteTest(unittest.TestCase):
         self.ssh = os.path.join(self.tmp, "fake-ssh")
         make_hook(self.ssh, FAKE_SSH)
         self.conf = os.path.join(self.tmp, "remote")
+        self.held, self.lock = None, threading.Lock()
+        self.addCleanup(self.release)
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
         make_hook(os.path.join(self.bin, "docker"), "#!/bin/sh\ncat \"$(dirname \"$0\")/ports\" 2>/dev/null\n")
@@ -533,9 +539,26 @@ class RemoteTest(unittest.TestCase):
         with open(os.path.join(self.home, ".bash_profile"), "w") as f:
             f.write(f"export PATH={self.bin}:$PATH\n")  # the login shell on the node finds the fakes first
 
-    def run_here(self, cmd, host="node", nodes=None):
+    def release(self, held=None):
+        """Closes the tokens run_here took, once: the timer and the next call may both try."""
+        with self.lock:
+            if self.held is not None and (held is None or held is self.held):
+                for fd in self.held:
+                    os.close(fd)
+                self.held = None
+
+    def run_here(self, cmd, host="node", nodes=None, busy=True):
+        """Runs the command as a session would. `busy` keeps every token here taken for its first three seconds, so a
+        check looks for a node (a check takes a free token here first) and still runs here if no node takes it."""
         with open(self.conf, "w") as f:
             f.write(nodes or f"{host} slots=1\n")
+        self.release()  # a previous call's hold, if it has not ended yet
+        if busy:
+            tokens = os.path.join(self.tmp, "tokens")
+            os.makedirs(tokens, exist_ok=True)
+            held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(3)]
+            self.held = held
+            threading.Timer(3, self.release, [held]).start()
         env = dict(BASE, HOME=self.home, RUNNER_POOL_DIR=os.path.join(self.tmp, "tokens"), RUNNER_POOL_NODES=self.conf,
                    PATH=f"{self.bin}:{os.environ['PATH']}",
                    RUNNER_POOL_REMOTE_SSH=self.ssh, RUNNER_POOL_TOKENS="3", RUNNER_POOL_BIG="2", RUNNER_POOL_SMALL_LANE="0",
@@ -622,12 +645,12 @@ class RemoteTest(unittest.TestCase):
         self.assertEqual(self.synced(), 1)
 
     def test_a_small_check_takes_a_free_token_here_and_the_node_only_when_it_would_wait(self):
-        p, out = self.run_here("npm run test -- a.test.js > out.txt 2>&1")
+        p, out = self.run_here("npm run test -- a.test.js > out.txt 2>&1", busy=False)
         self.assertIn(f"cwd={self.repo} ", out)  # a token was free: no trip to the node
         tokens = os.path.join(self.tmp, "tokens")
         held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(3)]
         try:
-            p, out = self.run_here("npm run test -- a.test.js > out.txt 2>&1")
+            p, out = self.run_here("npm run test -- a.test.js > out.txt 2>&1", busy=False)
         finally:
             for fd in held:
                 os.close(fd)
@@ -691,7 +714,7 @@ class RemoteTest(unittest.TestCase):
         held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(3)]  # this machine is full
         node = try_hold(os.path.join(tokens, "remote-node-0.lock"))  # and so is the node, for now
         threading.Timer(3, os.close, [node]).start()
-        p, out = self.run_here("npm run type-check > out.txt 2>&1")
+        p, out = self.run_here("npm run type-check > out.txt 2>&1", busy=False)
         for fd in held:
             os.close(fd)
         self.assertIn("running on node", p.stderr)
@@ -703,9 +726,28 @@ class RemoteTest(unittest.TestCase):
         held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(2)]  # one token left: it takes it and waits
         node = try_hold(os.path.join(tokens, "remote-node-0.lock"))
         threading.Timer(3, os.close, [node]).start()
-        p, out = self.run_here("npm run type-check > out.txt 2>&1")
+        p, out = self.run_here("npm run type-check > out.txt 2>&1", busy=False)
         for fd in held:
             os.close(fd)
+        self.assertIn("running on node", p.stderr)
+
+    def log_runs(self, *rows):
+        tokens = os.path.join(self.tmp, "tokens")
+        os.makedirs(tokens, exist_ok=True)
+        with open(os.path.join(tokens, "runs.jsonl"), "a") as f:
+            for host, ran in rows:
+                f.write(json.dumps({"start": "2026-12-02T10:00:00", "host": host, "tokens": 2, "waited": 0, "ran": ran,
+                                    "code": 0, "cmd": "npm run type-check > /tmp/x/tc.log 2>&1", "cwd": "proj", "note": None}) + "\n")
+
+    def test_a_check_waits_here_when_the_node_usually_takes_longer_than_waiting(self):
+        self.log_runs(("local", 30), ("node", 500))  # here 30 s; the node 500 s
+        p, out = self.run_here("npm run type-check > out.txt 2>&1")  # every token here frees after 3 s
+        self.assertNotIn("running on node", p.stderr)
+        self.assertEqual(self.runs()[-1]["host"], "local")
+
+    def test_a_check_takes_the_node_when_it_is_about_as_quick_there(self):
+        self.log_runs(("local", 30), ("node", 31))
+        p, _ = self.run_here("npm run type-check > out.txt 2>&1")
         self.assertIn("running on node", p.stderr)
 
     def test_a_check_inside_a_script_goes_to_the_node_on_its_own(self):

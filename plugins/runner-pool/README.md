@@ -52,9 +52,11 @@ makes those commands share the cores instead.
      the lock file changed, once per repository (its worktrees share it); the output streams back
      and the exit code is the check's. Ports this machine's Docker containers publish are forwarded
      to the same ports on the node, so a test that needs the local database reaches it there too.
-   - Where it goes: a free slot on the node with the largest share of its slots free. A whole
-     check takes a node slot before the tokens here; a check narrowed to a file takes a free token
-     here first and a node slot only when it would otherwise wait. A node that does not answer is
+   - Where it goes: free tokens here first. While a check waits, it takes a slot on the node with
+     the largest share of its slots free once that node's usual time for it (from the run log) is
+     under the wait so far plus this machine's usual time; a node three times slower at a 5-minute
+     check takes it after 10 minutes of waiting here, a node as fast takes it at once, and one
+     without history for it takes it at once and earns some. A node that does not answer is
      skipped for two minutes, and a repository whose install fails on a node runs elsewhere for
      30 minutes; either way the check tries the next node, then the tokens here.
    - What stays here: commands that write files (`--fix`, `-u`, `--write`, coverage), commits and
