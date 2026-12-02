@@ -12,9 +12,13 @@ Needs the heavy-run Claude Code plugin from awesome-claude-harness on the daemon
 
 ## What it shows
 
-- This machine: tokens in use, the runs holding them, the queue, load and free memory.
-- The remote node: slots in use, its runs, its load, and whether it is answering.
-- The last hour: runs, how many ran on the node, how many stayed here because of the node, and the median wait.
-- The last twenty runs with where they ran, how long they waited and ran, and their exit code.
+Pictures first; tap any block or bar for its command, where it ran, how long it waited and ran, and its exit code.
+
+- Four numbers: runs going now, runs waiting, the median wait and the share of runs on the node over the last hour.
+- A card per machine: CPU demand (load over cores, with a mark at 100 %), a cell per token or node slot coloured by what holds it, and the last ten minutes of demand.
+- The queue: a block per waiting run, as wide as the tokens it needs.
+- The last fifteen minutes per machine: a dashed stretch for each run's wait, then a bar for its run, red-edged when it failed.
+
+The ten-minute history is kept by the daemon from the polls, so it starts empty after a restart.
 
 It reads local files and runs heavy-run only; it sends nothing anywhere. Checking the node's load opens one ssh connection to it.

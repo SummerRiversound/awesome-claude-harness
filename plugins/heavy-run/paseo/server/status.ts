@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { hourSummary, parseRuns, type StatusView } from '../shared/status'
+import { demand, pushSample, toSpans } from '../shared/view'
 
 const CACHE = join(homedir(), '.claude', 'plugins', 'cache', 'awesome-claude-harness', 'heavy-run')
 
@@ -30,23 +31,33 @@ function tail(path: string): string {
   return size > 200_000 ? text.slice(-200_000) : text
 }
 
-const run = (h: Record<string, any>) => ({ tokens: h.tokens ?? null, held: h.held ?? null, cmd: h.cmd ?? null, cwd: h.cwd ?? null, since: h.since ?? null })
+let history: StatusView['history'] = []
 
+const empty = (error: string): StatusView =>
+  ({ now: Date.now(), mac: null, remote: null, history, spans: [], hour: hourSummary([], Date.now()), error })
+
+/** Each poll (the sidebar polls every five seconds while Paseo is open) also records a load sample. */
 export async function loadStatus(): Promise<StatusView> {
   const bin = heavyRunPath()
-  if (!bin) return { mac: null, remote: null, recent: [], hour: hourSummary([], Date.now()), error: 'heavy-run is not installed' }
+  if (!bin) return empty('heavy-run is not installed')
   try {
     const s = await statusJson(bin)
+    const now = Date.now()
     const runs = parseRuns(tail(s.runs_log ?? join(homedir(), '.cache', 'heavy-run', 'runs.jsonl')))
     const r = s.remote
+    const macLoad = s.load?.[0] ?? null
+    const nodeLoad = r && !r.down ? (r.load?.[0] ?? null) : null
+    history = pushSample(history, { t: now, mac: demand(macLoad, s.cores), node: demand(nodeLoad, r?.cores) })
     return {
-      mac: { cores: s.cores, tokens: s.tokens, used: s.tokens_in_use, load: s.load, memFree: s.mem_free ?? null, holders: s.holders.map(run), waiting: s.waiting.map(run) },
-      remote: r ? { host: r.host, slots: r.slots, running: r.running.map(run), down: r.down, load: r.load ?? null, cores: r.cores ?? null } : null,
-      recent: runs.slice(-20).reverse(),
-      hour: hourSummary(runs, Date.now()),
+      now,
+      mac: { cores: s.cores, tokens: s.tokens, used: s.tokens_in_use, load: macLoad, memFree: s.mem_free ?? null },
+      remote: r ? { host: r.host, slots: r.slots, down: r.down, load: nodeLoad, cores: r.cores ?? null } : null,
+      history,
+      spans: toSpans(runs, { holders: s.holders, waiting: s.waiting, node: r?.running ?? [], host: r?.host ?? null }, now),
+      hour: hourSummary(runs, now),
       error: null,
     }
   } catch (e) {
-    return { mac: null, remote: null, recent: [], hour: hourSummary([], Date.now()), error: `heavy-run --status failed: ${(e as Error).message.slice(0, 200)}` }
+    return empty(`heavy-run --status failed: ${(e as Error).message.slice(0, 200)}`)
   }
 }
