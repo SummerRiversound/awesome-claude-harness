@@ -795,6 +795,30 @@ class ScriptStepsTest(unittest.TestCase):
         with open(os.path.join(self.tokens, "runs.jsonl")) as f:
             self.assertEqual([json.loads(l)["cmd"] for l in f], ["vitest run"])
 
+    def test_a_script_it_runs_is_held_to_the_same_rule(self):
+        with open(os.path.join(self.dir, "inner.sh"), "w") as f:
+            f.write("vitest run\n")
+        self.script("echo light > light.txt\nbash inner.sh\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = self.start()
+        try:
+            self.assertTrue(self.appears("light.txt", 5))
+        finally:
+            for fd in held:
+                os.close(fd)
+        p.communicate(timeout=30)
+        with open(os.path.join(self.dir, "inner.sh"), "w") as f:
+            f.write(f"{self.bin}/vitest run\n")
+        os.remove(os.path.join(self.dir, "light.txt"))
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = self.start()
+        try:
+            self.assertFalse(self.appears("light.txt", 1.5))  # the inner script calls a check by path
+        finally:
+            for fd in held:
+                os.close(fd)
+        p.communicate(timeout=30)
+
     def test_a_heavy_step_called_by_path_keeps_the_whole_script_waiting(self):
         self.script(f"echo light > light.txt\n{self.bin}/vitest run\n")
         held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
@@ -821,6 +845,45 @@ class ScriptStepsTest(unittest.TestCase):
         finally:
             for fd in held:
                 os.close(fd)
+
+    def push_repo(self, hook):
+        git = lambda *a: subprocess.run(["git", "-C", self.dir, *a], check=True, capture_output=True, env=self.env)
+        self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")  # no dispatcher from this machine
+        subprocess.run(["git", "init", "-q", "--bare", os.path.join(self.dir, "remote.git")], check=True, env=self.env)
+        git("init", "-q")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
+        git("remote", "add", "origin", os.path.join(self.dir, "remote.git"))
+        make_hook(os.path.join(self.dir, ".git", "hooks", "pre-push"), hook)
+
+    def push(self):
+        return subprocess.Popen([RUN, "git push -q origin HEAD:main"], cwd=self.dir, env=self.env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+
+    def test_a_push_starts_at_once_and_only_its_hooks_check_waits(self):
+        self.push_repo("#!/bin/sh\necho hook > hook.txt\nvitest run\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = self.push()
+        try:
+            self.assertTrue(self.appears("hook.txt", 5))
+            self.assertFalse(self.appears("vitest.txt", 1.5))
+        finally:
+            for fd in held:
+                os.close(fd)
+        _, err = p.communicate(timeout=30)
+        self.assertNotEqual(p.returncode, 0, err)  # the hook's check failed, so the push did
+        with open(os.path.join(self.tokens, "runs.jsonl")) as f:
+            self.assertEqual([json.loads(l)["cmd"] for l in f], ["vitest run"])
+
+    def test_a_push_whose_hook_calls_a_check_by_path_waits_whole(self):
+        self.push_repo(f"#!/bin/sh\necho hook > hook.txt\n{self.bin}/vitest run\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = self.push()
+        try:
+            self.assertFalse(self.appears("hook.txt", 1.5))
+        finally:
+            for fd in held:
+                os.close(fd)
+        p.communicate(timeout=30)
 
     def test_a_light_call_of_a_step_tool_does_not_queue(self):
         self.script("vitest --version\n")

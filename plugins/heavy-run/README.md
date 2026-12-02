@@ -31,6 +31,8 @@ makes those commands share the cores instead.
    once, and each of those calls queues on its own, small or big, and may go to the node, while its
    edits, commits and echoes never wait. A script that starts a heavy step by path or through a
    variable (`.venv/bin/python -m pytest`), pushes, or runs another script waits as one big run.
+   A `git push` whose pre-push hook calls its checks the same way starts at once too, and the
+   hook's checks queue on their own (and may go to the node).
 3. The run gets as many worker processes as tokens: it sets the caps vitest, pytest-xdist,
    cargo, make and gradle read, adds `--maxWorkers` or `--workers` for jest and Playwright, and
    sets `HEAVY_WORKERS` for anything else.
