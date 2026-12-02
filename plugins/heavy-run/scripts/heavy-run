@@ -187,28 +187,70 @@ STEP_TOOLS = ("npx", "npm", "pnpm", "yarn", "bunx", "vitest", "jest", "pytest", 
               "prettier", "playwright", "mypy", "ruff", "uv")
 
 
+def steps_only(g, body, cwd, depth=0):
+    """Whether every heavy step in this shell text calls one of STEP_TOOLS by name. A commit counts as light (its
+    hook's tool calls go through the stand-ins too), and so does a script it runs that passes this check itself."""
+    for seg in g.segments(g.strip_heredocs(body)):
+        if g.check(seg, cwd)[0] and not COMMIT.search(seg):
+            w, _ = g.strip_prefix(g.words_of(seg))
+            if w and w[0] in STEP_TOOLS:
+                continue
+            path = w and depth < 2 and os.path.basename(w[0]) in g.SHELLS and g.script_file(w, cwd)
+            if not path:
+                return False
+            with open(path, errors="replace") as f:
+                if not steps_only(g, f.read(256 * 1024), cwd, depth + 1):
+                    return False
+    return True
+
+
+def push_hook(g, w):
+    """The text of the pre-push hook a `git push` runs, or None when it is not a push, runs no hook of the
+    repository's own, or goes through a global dispatcher whose calls cannot be read."""
+    cwd, i = os.getcwd(), 1
+    while i < len(w) and w[i].startswith("-"):
+        if w[i] in ("-C", "-c") and i + 1 < len(w):
+            if w[i] == "-C":
+                cwd = os.path.join(cwd, os.path.expanduser(w[i + 1]))
+            i += 1
+        i += 1
+    if w[i:i + 1] != ["push"] or not g.git_heavy(w, os.getcwd()):
+        return None
+    paths = g.git_paths(cwd, "pre-push")
+    if not paths or g.hooks_path_scope(cwd) in ("global", "system"):
+        return None
+    top, common, runs = paths
+    hook = os.path.join(top, ".husky", "pre-push") if f"{os.sep}.husky{os.sep}_{os.sep}" in runs else runs
+    try:
+        with open(hook, errors="replace") as f:
+            return top, f.read(256 * 1024)
+    except OSError:
+        return None
+
+
 def stepwise(label):
-    """True when the command only runs a shell script whose every heavy step calls one of STEP_TOOLS by name.
-    A heavy step it cannot catch (a path such as .venv/bin/python -m pytest, a variable, a nested script)
-    keeps the whole script under one hold, as before."""
+    """True when the command only runs a shell script (`bash f`, `sh f`) or a `git push` whose pre-push hook
+    calls each heavy step's tool by name, as one of STEP_TOOLS. A heavy step it cannot catch (a path such as
+    .venv/bin/python -m pytest, a variable, a nested script) keeps the whole command under one hold."""
+    if not re.match(r"\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?(?:ba|z|da)?sh\s|\s*(?:[A-Za-z_]\w*=\S*\s+)*git\s", label):
+        return False  # neither a script nor a push: skip loading the guard
     try:
         g = guard()
         segs = g.segments(g.strip_heredocs(label))
         if len(segs) != 1:
             return False
         w, bypass = g.strip_prefix(g.words_of(re.sub(r"\d?>>?&?\s*\S+", "", segs[0])))
+        if not w or bypass:
+            return False
+        if os.path.basename(w[0]) == "git":
+            hook = push_hook(g, w)
+            return bool(hook) and steps_only(g, hook[1], hook[0])
         # `bash f` or `sh f` only: an executable called by path may be a tool that happens to be a shell script.
-        path = w and not bypass and os.path.basename(w[0]) in g.SHELLS and g.script_file(w, os.getcwd())
+        path = os.path.basename(w[0]) in g.SHELLS and g.script_file(w, os.getcwd())
         if not path:
             return False
         with open(path, errors="replace") as f:
-            body = g.strip_heredocs(f.read(256 * 1024))
-        for seg in g.segments(body):
-            if g.check(seg, os.getcwd())[0] and not COMMIT.search(seg):  # a commit's hook steps go through too
-                w, _ = g.strip_prefix(g.words_of(seg))
-                if not w or w[0] not in STEP_TOOLS:
-                    return False
-        return True
+            return steps_only(g, f.read(256 * 1024), os.getcwd())
     except Exception:
         return False
 
@@ -239,7 +281,7 @@ def run_steps(label):
     """Runs the script without tokens, its STEP_TOOLS calls going through this wrapper one by one."""
     d = step_dir()
     env = dict(os.environ, PATH=d + os.pathsep + os.environ.get("PATH", ""), HEAVY_STEP_DIR=d)
-    print("[heavy-run] script: each heavy step queues on its own", file=sys.stderr, flush=True)
+    print("[heavy-run] each heavy step of this command queues on its own", file=sys.stderr, flush=True)
     child = subprocess.Popen(["bash", "-c", label], env=env, start_new_session=True)
 
     def on_signal(signum, _frame):
