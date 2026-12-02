@@ -365,10 +365,10 @@ def status(as_json=False):
         print(json.dumps({
             "cores": CORES, "tokens": TOKENS, "tokens_in_use": used, "tokens_free": TOKENS - used,
             "big": BIG, "small": 1, "small_lane": LANE, "wait_max": WAIT_MAX, "mem_min": MEM_MIN, "load": list(load), "mem_free": m,
-            "holders": [{"tokens": h.get("tokens", h["held"]), "held": h["held"], "cmd": h.get("cmd"),
+            "holders": [{"pid": h.get("pid"), "tokens": h.get("tokens", h["held"]), "held": h["held"], "cmd": h.get("cmd"),
                          "cwd": h.get("cwd"), "since": h.get("since")} for h in hs],
-            "waiting": [{"tokens": h.get("tokens"), "cmd": h.get("cmd"), "cwd": h.get("cwd"), "since": h.get("since")}
-                        for h in waiting],
+            "waiting": [{"pid": h.get("pid"), "tokens": h.get("tokens"), "cmd": h.get("cmd"), "cwd": h.get("cwd"),
+                         "since": h.get("since")} for h in waiting],
             "services": services, "remote": remote_status(), "runs_log": RUNS}))
         return
     print(f"cores {CORES}, tokens {TOKENS} (narrow run 1, whole suite or build {BIG}, {LANE} kept for narrow runs), "
@@ -391,7 +391,7 @@ def remote_status():
     conf = remote_conf()
     if not conf:
         return None
-    running = [{"cmd": h.get("cmd"), "cwd": h.get("cwd"), "since": h.get("since")}
+    running = [{"pid": h.get("pid"), "cmd": h.get("cmd"), "cwd": h.get("cwd"), "since": h.get("since")}
                for p in sorted(glob.glob(f"{DIR}/remote*.lock")) if not is_free(p) for h in [holder(p) or {}]]
     out = {"host": conf["host"], "slots": int(conf.get("slots", 2)), "running": running, "down": remote_down(),
            "load": None, "cores": None}

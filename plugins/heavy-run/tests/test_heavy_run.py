@@ -436,6 +436,33 @@ class StatusJsonTest(unittest.TestCase):
         finally:
             p.wait()
 
+    def test_runs_name_their_wrapper_and_a_terminated_wait_leaves_the_queue(self):
+        self.env["HEAVY_REMOTE_CONF"] = os.path.join(self.dir, "none")  # no node: each status call stays fast
+        big = dict(self.env, HEAVY_SIZE="big")
+        first = subprocess.Popen([RUN, "sleep 30"], env=big)
+        second = None
+        try:
+            for _ in range(50):
+                if json.loads(self.status("--json"))["holders"]:
+                    break
+                time.sleep(0.1)
+            second = subprocess.Popen([RUN, "sleep 1"], env=big)
+            for _ in range(50):
+                d = json.loads(self.status("--json"))
+                if d["waiting"]:
+                    break
+                time.sleep(0.1)
+            self.assertIn(first.pid, [h["pid"] for h in d["holders"]])  # the waiting run may hold part of its tokens too
+            self.assertEqual([(h["pid"], h["cmd"]) for h in d["waiting"]], [(second.pid, "sleep 1")])
+            second.terminate()  # what the dashboard's "Cancel this wait" sends
+            second.wait(5)
+            self.assertEqual(json.loads(self.status("--json"))["waiting"], [])
+        finally:
+            for p in (first, second):
+                if p and p.poll() is None:
+                    p.terminate()
+                    p.wait(5)
+
     def test_defaults_wait_30_minutes_and_keep_a_small_run_lane(self):
         env = {k: v for k, v in self.env.items() if k not in ("HEAVY_WAIT_MAX", "HEAVY_SMALL_LANE")}
         d = json.loads(subprocess.run([RUN, "--status", "--json"], capture_output=True, text=True, env=env).stdout)
