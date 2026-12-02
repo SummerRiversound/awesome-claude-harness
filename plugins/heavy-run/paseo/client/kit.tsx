@@ -96,6 +96,19 @@ export function KindBadge({ x, kind, size = 22 }: { x: Ctx; kind: Kind; size?: n
   )
 }
 
+/** A running run's time left or a waiting run's time to start, as a range when the guesses differ. */
+export function etaText(x: Ctx, s: Span): string | null {
+  const e = s.eta
+  if (!e) return null
+  if (s.state === 'running') {
+    if (e.over) return x.t('eta.over')
+    if (e.hi < 5) return x.t('eta.soon')
+  } else if (e.hi < 5) return x.t('eta.next')
+  const a = dur(x, e.lo), b = dur(x, e.hi)
+  const [one, range] = s.state === 'running' ? ['eta.left', 'eta.leftRange'] : ['eta.start', 'eta.startRange']
+  return a === b || e.lo < 5 ? x.t(one, { d: b }) : x.t(range, { a, b })
+}
+
 export function RunTip({ x, s }: { x: Ctx; s: Span }) {
   const waited = (s.start - s.queued) / 1000
   const ran = (s.end - s.start) / 1000
@@ -113,6 +126,13 @@ export function RunTip({ x, s }: { x: Ctx; s: Span }) {
       <Text style={{ color: x.c.foregroundMuted, fontSize: 12, ...NUM }}>{[where, ...timing].filter(Boolean).join(' · ')}</Text>
       {s.state === 'done' ? (
         <Text style={{ color: s.code ? x.c.statusDanger : x.c.statusSuccess, fontSize: 12 }}>{s.code ? x.t('tip.failed', { code: s.code }) : x.t('tip.ok')}</Text>
+      ) : null}
+      {etaText(x, s) ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Icon name="Timer" size={12} color={s.eta?.over ? x.c.statusWarning : x.c.foreground} />
+          <Text style={{ color: s.eta?.over ? x.c.statusWarning : x.c.foreground, fontSize: 12, ...NUM }}>{etaText(x, s)}</Text>
+          <Text style={{ color: x.c.foregroundMuted, fontSize: 11 }}>{x.t(`eta.basis.${s.eta?.basis ?? 'none'}`, { n: s.eta?.n ?? 0 })}</Text>
+        </View>
       ) : null}
       <Text numberOfLines={3} style={{ color: x.c.foregroundMuted, fontSize: 11, fontFamily: 'Menlo' }}>{shortCmd(s.cmd)}</Text>
       {s.note ? <Text style={{ color: x.c.statusWarning, fontSize: 11 }}>{s.note}</Text> : null}

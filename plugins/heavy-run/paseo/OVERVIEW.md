@@ -19,7 +19,7 @@ In the app's language (English or Korean). Hover a bar or slot (tap, on touch) f
 - One sentence on top saying what matters now, such as runs waiting while node slots sit free.
 - Four numbers: running, waiting, the typical wait and the share of runs on the node over the last hour.
 - A card per machine, side by side for this Mac and the node: CPU, memory, swap and disk now (tap one for per-core bars, the memory breakdown, swap or the volume), the check slots filled by the runs holding them, and CPU and memory over 3 minutes, 15 minutes or an hour. Pointing at one chart moves a crosshair through all of them with the values at that moment.
-- The queue in order, each run's wait as a bar.
+- The queue in order, each run's wait as a bar, and when it should start: a likely-to-long range from how long the runs ahead of it usually take (the same command in that project, else the same kind there, else the same kind anywhere) and from which node slots and tokens free first. A running slot shows its time left the same way; hover for what the guess rests on.
 - The last fifteen minutes per machine: a dotted line for each run's wait, then a bar for its run, red-edged when it failed.
 - Right-click or hold a waiting run in the queue (or its ⋯ button) to cancel it, or a running slot to stop it; both ask twice. The plugin checks again at that moment that the process is still that run, is yours and is a heavy-run wrapper before it sends anything.
 
