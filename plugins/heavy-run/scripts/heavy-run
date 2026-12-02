@@ -29,8 +29,9 @@ a shared token only while it leaves enough for that first big run. A new run als
 free memory is under HEAVY_MEM_MIN percent (default 15) and someone else holds tokens. A run that
 waits HEAVY_WAIT_MAX seconds (default 1800) gives up with exit 75.
 
-A remote node takes whole checks that only read the tree (npm run type-check / lint / test, vitest run,
-tsc, eslint without --fix, -u, --write, --coverage, related or a path of this machine; output
+A remote node takes whole checks that only read the tree (npm run type-check / lint / test, vitest run
+or related, tsc, eslint, optionally after timeout N, nice or VAR=value; not with --fix, -u, --write,
+--coverage, --changed or a path of this machine; output
 redirections and a pipe into tail or head stay here). ~/.config/heavy-run/remote holds host=<ssh host>,
 optionally slots=N (default 2) and workers=N. The working tree as it is (uncommitted edits and new
 files, not ignored ones) goes over as a parentless git commit, npm ci runs there when package-lock.json
@@ -97,9 +98,11 @@ TAKES_WORKERS = re.compile(r"\b(?:pytest|playwright|jest|vitest|mocha|make|cargo
 # Remote node: a whole check that only reads the tree may run on another machine reached by ssh.
 REMOTE_CONF = os.path.expanduser(os.environ.get("HEAVY_REMOTE_CONF", "~/.config/heavy-run/remote"))
 REMOTE_SSH = os.environ.get("HEAVY_REMOTE_SSH", "ssh -o BatchMode=yes -o ConnectTimeout=5")
-REMOTE_OK = re.compile(r"(?:npx\s+)?(?:npm\s+(?:run\s+)?(?:type-?check|lint|test)|vitest\s+run|tsc|eslint)(?=\s|$)")
+# timeout N, nice and VAR=value may lead the command; they run on the node too.
+REMOTE_OK = re.compile(r"(?:(?:g?timeout\s+\S+|nice(?:\s+-n\s+\S+)?|[A-Za-z_]\w*=\S*)\s+)*"
+                       r"(?:npx\s+)?(?:npm\s+(?:run\s+)?(?:type-?check|lint|test)|vitest\s+(?:run|related)|tsc|eslint)(?=\s|$)")
 # Writes files back, watches, or names a path or variable of this machine.
-REMOTE_NO = re.compile(r"\s(?:--fix|-u|--update|--write|--watch|--coverage|--changed|--outputFile|--output-file|related)"
+REMOTE_NO = re.compile(r"\s(?:--fix|-u|--update|--write|--watch|--coverage|--changed|--outputFile|--output-file)"
                        r"(?=[\s=]|$)|[$`~]|[\s=]/")
 # The check, then only output redirections or a pipe into tail/head, which stay on this machine.
 REMOTE_SPLIT = re.compile(r"(?P<cmd>[^|<>&;()]+?)(?P<rest>(?:\s*\d?>>?&?\s*[^\s|&;<>]+|\s*\|\s*(?:tail|head)\b[^|&;<>]*)*)\s*")
