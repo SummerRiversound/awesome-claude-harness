@@ -29,10 +29,18 @@ a shared token only while it leaves enough for that first big run. A new run als
 free memory is under HEAVY_MEM_MIN percent (default 15) and someone else holds tokens. A run that
 waits HEAVY_WAIT_MAX seconds (default 1800) gives up with exit 75.
 
+A remote node takes whole checks that only read the tree (npm run type-check / lint / test, vitest run,
+tsc, eslint without --fix, -u, --write, --coverage, related or a path of this machine; output
+redirections and a pipe into tail or head stay here). ~/.config/heavy-run/remote holds host=<ssh host>,
+optionally slots=N (default 2) and workers=N. The working tree as it is (uncommitted edits and new
+files, not ignored ones) goes over as a parentless git commit, npm ci runs there when package-lock.json
+changed, and the check runs with its output streamed back. With no node, a busy node, or a failed
+connection or setup, the check runs here as before.
+
 HEAVY_SERVICE_PATTERN (a regex, unset by default) marks runs that use one shared service stack
 (fixed container names or ports); those also wait for a single machine-wide service lock.
 """
-import fcntl, glob, json, os, re, signal, subprocess, sys, time
+import fcntl, glob, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 
 
 def env_int(name, default):
@@ -84,6 +92,17 @@ SINGLE = re.compile(r"\b(?:tsc|pyright|mypy)\b")
 WORKERS = re.compile(r"\s(?:-n|--numprocesses|--workers|-j|--jobs|--maxWorkers|--max-workers)[\s=](\d+)\b")
 # Worker flags count only after a tool that takes them: `tail -n 40` or `nice -n 5` is not a worker count.
 TAKES_WORKERS = re.compile(r"\b(?:pytest|playwright|jest|vitest|mocha|make|cargo|tox|nox|gradlew?|mvnw?|turbo|nx)\b")
+
+
+# Remote node: a whole check that only reads the tree may run on another machine reached by ssh.
+REMOTE_CONF = os.path.expanduser(os.environ.get("HEAVY_REMOTE_CONF", "~/.config/heavy-run/remote"))
+REMOTE_SSH = os.environ.get("HEAVY_REMOTE_SSH", "ssh -o BatchMode=yes -o ConnectTimeout=5")
+REMOTE_OK = re.compile(r"(?:npx\s+)?(?:npm\s+(?:run\s+)?(?:type-?check|lint|test)|vitest\s+run|tsc|eslint)(?=\s|$)")
+# Writes files back, watches, or names a path or variable of this machine.
+REMOTE_NO = re.compile(r"\s(?:--fix|-u|--update|--write|--watch|--coverage|--changed|--outputFile|--output-file|related)"
+                       r"(?=[\s=]|$)|[$`~]|[\s=]/")
+# The check, then only output redirections or a pipe into tail/head, which stay on this machine.
+REMOTE_SPLIT = re.compile(r"(?P<cmd>[^|<>&;()]+?)(?P<rest>(?:\s*\d?>>?&?\s*[^\s|&;<>]+|\s*\|\s*(?:tail|head)\b[^|&;<>]*)*)\s*")
 
 
 def tok(i):
@@ -348,6 +367,10 @@ def status(as_json=False):
         print(f"  waiting [{h.get('tokens', '?')}] {h.get('cmd', '?')}  (since {h.get('since', '?')})")
     if SERVICES:
         print(f"  services: {services}")
+    for p in sorted(glob.glob(f"{DIR}/remote*.lock")):
+        if not is_free(p):
+            h = holder(p) or {}
+            print(f"  remote {(remote_conf() or {}).get('host', '?')}: {h.get('cmd', '?')}  (since {h.get('since', '?')})")
 
 
 def etime_s(s):
@@ -389,13 +412,122 @@ def worker_args(argv, n):
     return argv
 
 
+def remote_conf():
+    """host=, slots= (default 2) and workers= (default: the remote's cores - 1 split over the slots)."""
+    try:
+        with open(REMOTE_CONF) as f:
+            conf = dict(l.split("=", 1) for l in f.read().split() if "=" in l)
+    except OSError:
+        return None
+    return conf if conf.get("host") else None
+
+
+def git_out(*args, cwd=None, env=None):
+    p = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
+def snapshot(top):
+    """A commit of the working tree as it is now: uncommitted edits, new files, deletions (not ignored files).
+    It has no parent, so the remote receives only the files, never the history."""
+    fd, idx = tempfile.mkstemp(prefix="heavy-index-")
+    os.close(fd)
+    try:
+        real = git_out("rev-parse", "--path-format=absolute", "--git-path", "index", cwd=top)
+        if real and os.path.exists(real):
+            shutil.copy(real, idx)  # keeps the stat cache, so only changed files are hashed
+        env = dict(os.environ, GIT_INDEX_FILE=idx, GIT_AUTHOR_NAME="heavy-run", GIT_AUTHOR_EMAIL="heavy-run@localhost",
+                   GIT_COMMITTER_NAME="heavy-run", GIT_COMMITTER_EMAIL="heavy-run@localhost")
+        if git_out("add", "-A", cwd=top, env=env) is None:
+            return None
+        tree = git_out("write-tree", cwd=top, env=env)
+        return tree and git_out("commit-tree", tree, "-m", "heavy-run snapshot", cwd=top, env=env)
+    finally:
+        os.remove(idx)
+
+
+def remote_run(argv, label):
+    """Runs a whole read-only check on the remote node and exits with its code. Returns (and the check runs
+    here) when there is no node, the command does not qualify, every remote slot is busy or setup fails."""
+    conf = remote_conf()
+    m = REMOTE_SPLIT.fullmatch(label if len(argv) == 1 else shlex.join(argv)) if conf else None
+    if not m or not REMOTE_OK.match(m["cmd"].strip()) or REMOTE_NO.search(" " + m["cmd"]):
+        return
+    top = git_out("rev-parse", "--show-toplevel")
+    if not top or not os.path.isfile(os.path.join(top, "package-lock.json")):
+        return
+    slot = fd = None
+    for i in range(env_int("HEAVY_REMOTE_SLOTS", int(conf.get("slots", 2)))):
+        fd = try_lock(f"{DIR}/remote{i}.lock")
+        if fd is not None:
+            slot = i
+            break
+    if fd is None:
+        return
+    mark(fd, label, 0)
+    host, ssh = conf["host"], shlex.split(REMOTE_SSH)
+    base = f".cache/heavy-run-remote/{os.path.basename(top)}/slot{slot}"
+    rel = os.path.relpath(os.getcwd(), top)
+
+    def say(msg):
+        print(f"[heavy-run] {msg}", file=sys.stderr, flush=True)
+
+    def remote(script, **kw):
+        return subprocess.run(ssh + [host, f"bash -lc {shlex.quote(script)}"], capture_output=True, text=True, **kw)
+
+    try:
+        p = remote(f"mkdir -p {base} && cd {base} && {{ [ -d .git ] || git init -q; }} && getconf _NPROCESSORS_ONLN", timeout=60)
+        sha = snapshot(top) if p.returncode == 0 else None
+        if not sha:
+            say(f"remote {host} unreachable or not ready, running here" + (f": {p.stderr.strip()[-200:]}" if p.stderr.strip() else ""))
+            return
+        n = conf.get("workers") or str(max(1, (int((p.stdout.split() or ["2"])[-1]) - 1) // max(1, int(conf.get("slots", 2)))))
+        push = subprocess.run(["git", "push", "-q", "--no-verify", "-f", f"{host}:{base}", f"{sha}:refs/heavy/run"],
+                              cwd=top, capture_output=True, text=True, env=dict(os.environ, GIT_SSH_COMMAND=REMOTE_SSH))
+        if push.returncode != 0:
+            say(f"could not send the tree to {host}, running here: {push.stderr.strip()[-200:]}")
+            return
+        prep = (f"cd {base} && git checkout -qf --detach {sha} && git clean -qfdx -e node_modules -e '.heavy-*' && "
+                f"h=$(git hash-object package-lock.json) && if [ \"$(cat .heavy-lock 2>/dev/null)\" != \"$h\" ]; then "
+                f"npm ci --no-audit --no-fund --loglevel=error && echo \"$h\" > .heavy-lock; fi")
+        p = remote(prep, timeout=1800)
+        if p.returncode != 0:
+            say(f"setup on {host} failed, running here: {(p.stderr or p.stdout).strip()[-300:]}")
+            return
+        caps = " ".join(f"{k}={n}" for k in ("HEAVY_WORKERS", "VITEST_MAX_WORKERS", "VITEST_MAX_THREADS", "VITEST_MAX_FORKS"))
+        script = (f"cd {base}/{rel} && echo $$ > ~/{base}/.heavy-pid && exec env {caps} VITEST_MIN_THREADS=1 "
+                  f"VITEST_MIN_FORKS=1 {m['cmd'].strip()}")
+        say(f"running on {host} (slot {slot}, {n} workers)")
+        child = subprocess.Popen(["bash", "-c", shlex.join(ssh + [host, f"bash -lc {shlex.quote(script)}"]) + m["rest"]],
+                                 start_new_session=True)
+
+        def on_signal(signum, _frame):
+            # shortcut: stops the check and its direct children only, so a worker it started may finish
+            # on the node; switch to a process group (setsid) on the node if leftovers show up there.
+            subprocess.run(ssh + [host, f"pkill -TERM -P $(cat {base}/.heavy-pid) ; kill $(cat {base}/.heavy-pid)"],
+                           capture_output=True, timeout=30)
+            os.killpg(child.pid, signal.SIGTERM)
+            sys.exit(128 + signum)
+
+        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(s, on_signal)
+        sys.exit(child.wait())
+    except (OSError, subprocess.TimeoutExpired, ValueError) as e:
+        say(f"remote {host} failed ({e}), running here")
+    finally:
+        os.close(fd)
+
+
 def run(argv):
     shell = len(argv) == 1
     label = argv[0] if shell else " ".join(argv)
     if re.match(r"\s*gh(\s|$)", label):
         sys.exit("[heavy-run] wrap only the heavy command itself, not gh")
+    need = need_of(label)
+    if need == BIG:
+        remote_run(argv, label)
     svc = acquire_lock(SVC, label, "the shared service stack") if SERVICES and re.search(SERVICES, label) else None
-    mine = acquire_tokens(need_of(label), label)
+    mine = acquire_tokens(need, label)
     n = str(len(mine))
     flags = os.environ.get("MAKEFLAGS", "")
     env = dict(os.environ, HEAVY_WORKERS=n, VITEST_MAX_WORKERS=n, VITEST_MAX_THREADS=n, VITEST_MAX_FORKS=n,
