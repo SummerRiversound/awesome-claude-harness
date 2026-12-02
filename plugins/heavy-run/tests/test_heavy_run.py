@@ -481,10 +481,14 @@ if __name__ == "__main__":
 
 FAKE_SSH = """#!/bin/bash
 # Stands in for ssh: runs the remote command here, in $HOME, as sshd would on the other machine.
-while [ $# -gt 0 ]; do case "$1" in -o|-p|-l|-i) shift 2;; -*) shift;; *) break;; esac; done
+while [ $# -gt 0 ]; do case "$1" in -R) echo "$2" >> "$HOME/forwards"; shift 2;; -o|-p|-l|-i) shift 2;; -*) shift;; *) break;; esac; done
 host=$1; shift
 [ "$host" = down ] && exit 255
 cd "$HOME" && exec bash -c "$*"
+"""
+# Stands in for uv: `sync` counts itself, `run <tool>` runs the project's check.
+FAKE_UV = """#!/bin/bash
+case "$1" in sync) [ -f "$HOME/fail-sync" ] && exit 1; mkdir -p .venv && echo synced >> .venv/synced;; run) exec node check.js;; esac
 """
 CHECK_JS = """const fs = require('fs');
 const read = f => fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : 'no';
@@ -501,7 +505,7 @@ class RemoteTest(unittest.TestCase):
         os.makedirs(self.home)
         os.makedirs(self.repo)
         files = {"package.json": json.dumps({"name": "proj", "version": "1.0.0", "scripts": {
-                     "type-check": "node check.js", "lint": "node check.js"}}),
+                     "type-check": "node check.js", "lint": "node check.js", "test": "node check.js"}}),
                  "package-lock.json": json.dumps({"name": "proj", "version": "1.0.0", "lockfileVersion": 3,
                      "requires": True, "packages": {"": {"name": "proj", "version": "1.0.0"}}}),
                  "check.js": CHECK_JS, "a.txt": "committed", "gone.txt": "here", "code.txt": "3",
@@ -521,11 +525,18 @@ class RemoteTest(unittest.TestCase):
         self.ssh = os.path.join(self.tmp, "fake-ssh")
         make_hook(self.ssh, FAKE_SSH)
         self.conf = os.path.join(self.tmp, "remote")
+        self.bin = os.path.join(self.tmp, "bin")
+        os.makedirs(self.bin)
+        make_hook(os.path.join(self.bin, "docker"), "#!/bin/sh\ncat \"$(dirname \"$0\")/ports\" 2>/dev/null\n")
+        make_hook(os.path.join(self.bin, "uv"), FAKE_UV)
+        with open(os.path.join(self.home, ".bash_profile"), "w") as f:
+            f.write(f"export PATH={self.bin}:$PATH\n")  # the login shell on the node finds the fakes first
 
     def run_here(self, cmd, host="node"):
         with open(self.conf, "w") as f:
             f.write(f"host={host}\nslots=1\n")
         env = dict(BASE, HOME=self.home, HEAVY_DIR=os.path.join(self.tmp, "tokens"), HEAVY_REMOTE_CONF=self.conf,
+                   PATH=f"{self.bin}:{os.environ['PATH']}",
                    HEAVY_REMOTE_SSH=self.ssh, HEAVY_TOKENS="3", HEAVY_BIG="2", HEAVY_SMALL_LANE="0",
                    HEAVY_MEM_MIN="0", HEAVY_WAIT_MAX="30")
         p = subprocess.run([RUN, cmd], cwd=self.repo, capture_output=True, text=True, env=env, timeout=120)
@@ -576,6 +587,72 @@ class RemoteTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 p, _ = self.run_here(cmd)
                 self.assertNotIn("running on node", p.stderr)
+
+    def add_uv_lock(self, body="lock 1"):
+        with open(os.path.join(self.repo, "uv.lock"), "w") as f:
+            f.write(body)
+
+    def synced(self):
+        path = os.path.join(self.home, ".cache", "heavy-run-remote", "proj", "slot0", ".venv", "synced")
+        with open(path) as f:
+            return len(f.read().split())
+
+    def test_a_pytest_check_in_a_uv_project_runs_on_the_node_after_one_sync_per_lock(self):
+        self.add_uv_lock()
+        p, out = self.run_here("uv run pytest -q -p no:testmon tests/unit > out.txt 2>&1")
+        self.assertIn("running on node", p.stderr)
+        self.assertIn("a=changed new=yes", out)
+        self.run_here("uv run pyright > out.txt 2>&1")
+        self.assertEqual(self.synced(), 1)  # same lock: the environment is reused
+        self.add_uv_lock("lock 2")
+        self.run_here("POSTGRES_PORT=55432 uv run pytest --integration > out.txt 2>&1")
+        self.assertEqual(self.synced(), 2)
+
+    def test_a_worktree_of_the_repository_reuses_its_environment_on_the_node(self):
+        self.add_uv_lock()
+        self.run_here("uv run pytest > out.txt 2>&1")
+        wt = os.path.join(self.tmp, "feature-x")
+        subprocess.run(["git", "-C", self.repo, "worktree", "add", "-q", wt], check=True, capture_output=True)
+        with open(os.path.join(wt, "uv.lock"), "w") as f:
+            f.write("lock 1")  # the same lock, so no second sync
+        self.repo = wt
+        p, out = self.run_here("uv run pytest > out.txt 2>&1")
+        self.assertIn(os.path.join(".cache", "heavy-run-remote", "proj", "slot0"), out)
+        self.assertEqual(self.synced(), 1)
+
+    def test_a_small_check_takes_a_free_token_here_and_the_node_only_when_it_would_wait(self):
+        p, out = self.run_here("npm run test -- a.test.js > out.txt 2>&1")
+        self.assertIn(f"cwd={self.repo} ", out)  # a token was free: no trip to the node
+        tokens = os.path.join(self.tmp, "tokens")
+        held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(3)]
+        try:
+            p, out = self.run_here("npm run test -- a.test.js > out.txt 2>&1")
+        finally:
+            for fd in held:
+                os.close(fd)
+        self.assertIn("running on node", p.stderr)
+        self.assertIn(os.path.join(".cache", "heavy-run-remote", "proj"), out)
+
+    def test_a_repository_whose_install_failed_on_the_node_runs_here_for_a_while(self):
+        self.add_uv_lock()
+        open(os.path.join(self.home, "fail-sync"), "w").close()
+        p, out = self.run_here("uv run pytest > out.txt 2>&1")
+        self.assertIn("setup on node failed", p.stderr)
+        p, out = self.run_here("uv run pytest > out.txt 2>&1")
+        self.assertNotIn("setup on node", p.stderr)  # not tried again
+        self.assertIn("failed recently", self.runs()[-1]["note"])
+
+    def test_a_pytest_check_without_a_uv_lock_stays_here(self):
+        p, _ = self.run_here("uv run pytest -q > out.txt 2>&1")
+        self.assertNotIn("running on node", p.stderr)
+
+    def test_ports_this_machines_containers_publish_are_forwarded_to_the_node(self):
+        with open(os.path.join(self.bin, "ports"), "w") as f:
+            f.write("127.0.0.1:55432->5432/tcp\n0.0.0.0:8123->8123/tcp, :::8123->8123/tcp\n5672/tcp\n")
+        p, _ = self.run_here("npm run type-check > out.txt 2>&1")
+        self.assertIn("running on node", p.stderr)
+        with open(os.path.join(self.home, "forwards")) as f:
+            self.assertEqual(f.read().split(), ["8123:localhost:8123", "55432:localhost:55432"])
 
     def test_commands_that_write_files_or_name_local_paths_stay_here(self):
         for cmd in ("npm run lint -- --fix > out.txt 2>&1", f"npm run lint -- {self.repo} > out.txt 2>&1",
