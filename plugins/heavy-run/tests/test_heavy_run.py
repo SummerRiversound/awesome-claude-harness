@@ -523,6 +523,11 @@ class RemoteTest(unittest.TestCase):
         self.assertIn("a=again new=no", out)
         self.assertIn("running on node", p.stderr)
 
+    def test_a_timeout_or_variable_in_front_still_goes_to_the_node(self):
+        p, out = self.run_here("CI=1 timeout 600 npm run type-check > out.txt 2>&1")
+        self.assertIn("running on node", p.stderr)
+        self.assertIn("a=changed", out)
+
     def test_an_unreachable_remote_runs_the_check_here(self):
         p, out = self.run_here("npm run type-check > out.txt 2>&1", host="down")
         self.assertEqual(p.returncode, 3, p.stderr)
