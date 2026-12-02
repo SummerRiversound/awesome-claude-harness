@@ -453,7 +453,7 @@ class StatusJsonTest(unittest.TestCase):
                     break
                 time.sleep(0.1)
             self.assertIn(first.pid, [h["pid"] for h in d["holders"]])  # the waiting run may hold part of its tokens too
-            self.assertEqual([(h["pid"], h["cmd"]) for h in d["waiting"]], [(second.pid, "sleep 1")])
+            self.assertEqual([(h["pid"], h["cmd"], h["node"]) for h in d["waiting"]], [(second.pid, "sleep 1", False)])
             second.terminate()  # what the dashboard's "Cancel this wait" sends
             second.wait(5)
             self.assertEqual(json.loads(self.status("--json"))["waiting"], [])
@@ -637,6 +637,32 @@ class RemoteTest(unittest.TestCase):
         self.assertIn("running on node", out)  # the step's own stderr goes where the script sends it
         self.assertIn(os.path.join(".cache", "heavy-run-remote", "proj"), out)
         self.assertTrue(os.path.exists(os.path.join(self.repo, "here.txt")))  # the light step ran here
+
+    def test_a_waiting_check_that_may_take_the_node_says_so_in_the_status(self):
+        tokens = os.path.join(self.tmp, "tokens")
+        os.makedirs(tokens, exist_ok=True)
+        held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(3)] + [
+            try_hold(os.path.join(tokens, "remote0.lock"))]
+        with open(self.conf, "w") as f:
+            f.write("host=node\nslots=1\n")
+        env = dict(BASE, HOME=self.home, HEAVY_DIR=tokens, HEAVY_REMOTE_CONF=self.conf,
+                   HEAVY_REMOTE_SSH=self.ssh, HEAVY_TOKENS="3", HEAVY_BIG="2", HEAVY_SMALL_LANE="0", HEAVY_MEM_MIN="0",
+                   HEAVY_WAIT_MAX="30")
+        p = subprocess.Popen([RUN, "npm run type-check > out.txt 2>&1"], cwd=self.repo, env=env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(100):
+                waiting = json.loads(subprocess.run([RUN, "--status", "--json"], capture_output=True, text=True,
+                                                    env=env).stdout)["waiting"]
+                if waiting:
+                    break
+                time.sleep(0.1)
+            self.assertEqual([w["node"] for w in waiting], [True])
+        finally:
+            p.terminate()
+            p.wait(10)
+            for fd in held:
+                os.close(fd)
 
     def test_status_json_shows_the_node(self):
         with open(self.conf, "w") as f:

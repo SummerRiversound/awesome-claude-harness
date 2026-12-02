@@ -288,10 +288,10 @@ def is_free(path):
     return True
 
 
-def mark(fd, label, need):
+def mark(fd, label, need, **extra):
     os.ftruncate(fd, 0)
     os.pwrite(fd, json.dumps({"pid": os.getpid(), "cwd": os.getcwd(), "cmd": label[:160], "tokens": need,
-                              "since": time.strftime("%H:%M:%S")}).encode(), 0)
+                              "since": time.strftime("%H:%M:%S"), **extra}).encode(), 0)
 
 
 def mem_free():
@@ -351,11 +351,11 @@ def queue():
     return live
 
 
-def join_queue(label, need):
+def join_queue(label, need, node=False):
     os.makedirs(QUEUE, exist_ok=True)
     tmp = f"{QUEUE}/tmp-{os.getpid()}"
     fd = try_lock(tmp)
-    mark(fd, label, need)
+    mark(fd, label, need, node=node)  # node: it may also take a free node slot
     path = f"{QUEUE}/q-{time.time_ns():020d}-{os.getpid()}.lock"
     os.rename(tmp, path)  # appears in the queue already locked, so nobody takes it for stale
     return fd, path
@@ -387,7 +387,7 @@ def acquire_tokens(need, label, remote=None):
     may run on the node takes whichever frees first, the node or the tokens here."""
     mine, qfd, qpath = {}, None, None
     if need > 1:
-        qfd, qpath = join_queue(label, need)
+        qfd, qpath = join_queue(label, need, node=remote is not None)
     start, last = START, 0.0
     try:
         while True:
@@ -464,7 +464,7 @@ def status(as_json=False):
             "holders": [{"pid": h.get("pid"), "tokens": h.get("tokens", h["held"]), "held": h["held"], "cmd": h.get("cmd"),
                          "cwd": h.get("cwd"), "since": h.get("since")} for h in hs],
             "waiting": [{"pid": h.get("pid"), "tokens": h.get("tokens"), "cmd": h.get("cmd"), "cwd": h.get("cwd"),
-                         "since": h.get("since")} for h in waiting],
+                         "since": h.get("since"), "node": bool(h.get("node"))} for h in waiting],
             "services": services, "remote": remote_status(), "runs_log": RUNS}))
         return
     print(f"cores {CORES}, tokens {TOKENS} (narrow run 1, whole suite or build {BIG}, {LANE} kept for narrow runs), "
