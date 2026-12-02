@@ -2,10 +2,10 @@ import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { cpus, homedir, loadavg, totalmem, uptime } from 'node:os'
 import { join } from 'node:path'
-import { downsample, type Machine, type MetricsView, RANGE_MS, type Range, type Sample } from '../shared/metrics'
+import { downsample, EVERY_MS, type Machine, type MetricsView, RANGE_MS, type Range, type Sample } from '../shared/metrics'
 import { busyShare, dfLine, linuxMemory, macMemory, macThermal, procStat } from './parse'
 
-const EVERY = 5_000
+const EVERY = EVERY_MS
 const KEEP = 720 // one hour at EVERY
 const SLOW_EVERY = 30_000 // disk and thermal change slowly
 

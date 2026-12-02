@@ -1,7 +1,7 @@
 import { copyText, Icon } from '@getpaseo/plugin/client/ui'
 import { Fragment, type ReactNode, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
-import type { Machine, MetricsView, Range } from '../shared/metrics'
+import { columnsOf, type Machine, type MetricsView, type Range } from '../shared/metrics'
 import type { NodeState, Span, StatusView } from '../shared/status'
 import { packRows, pct, situation } from '../shared/view'
 import {
@@ -191,9 +191,9 @@ function health(m: Machine | undefined): Tone {
 const pctText = (v: number | null | undefined) => (v == null ? '–' : `${Math.round(v * 100)}%`)
 
 /** A node at a glance: health, CPU and memory now, its slots and CPU over the range. Pressing it opens its full panel. */
-function NodeCard({ x, n, m, down, tone, toneLabel, width, open, hoverT, onHover, slots, onPress }: {
+function NodeCard({ x, n, m, down, tone, toneLabel, width, open, hoverT, onHover, slots, columns, onPress }: {
   x: Ctx; n: NodeState; m: Machine | undefined; down: boolean; tone: Tone; toneLabel: string; width: number | '100%'; open: boolean
-  hoverT: number | null; onHover: (t: number | null) => void; slots: ReactNode; onPress: () => void
+  hoverT: number | null; onHover: (t: number | null) => void; slots: ReactNode; columns: number; onPress: () => void
 }) {
   const last = m?.history[m.history.length - 1]
   const mem = last?.memory ? last.memory.used / last.memory.total : null
@@ -229,7 +229,7 @@ function NodeCard({ x, n, m, down, tone, toneLabel, width, open, hoverT, onHover
           </View>
           {slots}
           <Chart x={x} times={m?.history.map(h => h.t) ?? []} layers={[{ label: x.t('m.cpu'), color: PALETTE[0][x.dark ? 1 : 0], values: m?.history.map(h => h.cpu) ?? [] }]}
-            hoverT={hoverT} onHover={onHover} format={v => pctText(v)} guide={0.9} from="" to="" height={28} />
+            hoverT={hoverT} onHover={onHover} format={v => pctText(v)} guide={0.9} from="" to="" height={28} slots={columns} />
         </>
       )}
     </Pressable>
@@ -270,14 +270,21 @@ export function Dashboard({ c, t, s, metrics, range, onRange, paused, onPause, c
   const isDown = (n: NodeState) => n.down || metricsOf(n.host)?.online === false
   const toneLabel = (tone: Tone) => t(tone === 'good' ? 'machine.free' : tone === 'warn' ? 'machine.busy' : 'machine.over')
   const from = t('range.ago', { r: t(`range.${range}`) })
-  const machinePanel = (icon: string, title: string, pill: ReactNode, m: Machine | undefined, slots: ReactNode) => (
-    <Panel x={x} icon={icon} title={<Title x={x}>{title}</Title>} right={pill}>
-      {m ? <MachineMetrics x={x} m={m} hoverT={hoverT} onHover={setHoverT} from={from}>{slots}</MachineMetrics> : slots}
+  const machinePanel = (icon: string, title: string, pill: ReactNode, m: Machine | undefined, slots: ReactNode, flex?: boolean) => (
+    <Panel x={x} icon={icon} title={<Title x={x}>{title}</Title>} right={pill} flex={flex}>
+      {m ? <MachineMetrics x={x} m={m} hoverT={hoverT} onHover={setHoverT} from={from} columns={columnsOf(range)}>{slots}</MachineMetrics> : slots}
     </Panel>
   )
   const nodeSlots = (n: NodeState, dense?: boolean) => {
     const on = running.filter(r => r.where === n.host)
     return <Slots x={x} dense={dense} total={n.slots} runs={on} width={() => 1} label={t('slots.used', { used: on.length, total: n.slots })} why={t('why.slotsNode')} onMenu={onMenu} />
+  }
+
+  const macPanel = (flex?: boolean) => mac ? machinePanel('Monitor', t('machine.mac'), <Pill x={x} tone={health(metricsOf('mac'))} label={toneLabel(health(metricsOf('mac')))} />, metricsOf('mac'),
+    <Slots x={x} total={mac.tokens} runs={here} width={r => r.tokens ?? 1} label={t('slots.used', { used: mac.used, total: mac.tokens })} why={t('why.slotsMac')} onMenu={onMenu} />, flex) : null
+  const nodePanel = (n: NodeState, flex?: boolean) => {
+    const m = metricsOf(n.host)
+    return machinePanel('Server', n.host, <Pill x={x} tone={isDown(n) ? 'bad' : health(m)} label={isDown(n) ? t('machine.down') : toneLabel(health(m))} />, m, nodeSlots(n), flex)
   }
 
   return (
@@ -313,14 +320,18 @@ export function Dashboard({ c, t, s, metrics, range, onRange, paused, onPause, c
         </View> : null}
       </View>
 
-      {mac ? machinePanel('Monitor', t('machine.mac'), <Pill x={x} tone={health(metricsOf('mac'))} label={toneLabel(health(metricsOf('mac')))} />, metricsOf('mac'),
-        <Slots x={x} total={mac.tokens} runs={here} width={r => r.tokens ?? 1} label={t('slots.used', { used: mac.used, total: mac.tokens })} why={t('why.slotsMac')} onMenu={onMenu} />) : null}
+      {nodes.length === 1 ? (
+        // One node: this Mac and it side by side, each a full panel; cards only pay off from two nodes up.
+        <View style={{ flexDirection: compact ? 'column' : 'row', gap: 16 }}>
+          {macPanel(true)}
+          {nodePanel(nodes[0], true)}
+        </View>
+      ) : macPanel()}
 
-      {nodes.length ? (
+      {nodes.length > 1 ? (
         <View onLayout={e => setGridW(e.nativeEvent.layout.width)} style={{ gap: GAP }}>
           {rows.map(row => {
             const shown = row.find(n => n.host === open)
-            const m = shown && metricsOf(shown.host)
             return (
               <Fragment key={row[0].host}>
                 <View style={{ flexDirection: 'row', gap: GAP }}>
@@ -328,18 +339,17 @@ export function Dashboard({ c, t, s, metrics, range, onRange, paused, onPause, c
                     const tone = isDown(n) ? 'bad' : health(metricsOf(n.host))
                     return (
                       <NodeCard key={n.host} x={x} n={n} m={metricsOf(n.host)} down={isDown(n)} tone={tone} toneLabel={isDown(n) ? t('machine.down') : toneLabel(tone)}
-                        width={cardW} open={n.host === open} hoverT={hoverT} onHover={setHoverT} slots={nodeSlots(n, true)}
+                        width={cardW} open={n.host === open} hoverT={hoverT} onHover={setHoverT} slots={nodeSlots(n, true)} columns={columnsOf(range)}
                         onPress={() => onOpenNode(n.host === open ? null : n.host)} />
                     )
                   })}
                 </View>
-                {shown ? machinePanel('Server', shown.host,
-                  <Pill x={x} tone={isDown(shown) ? 'bad' : health(m)} label={isDown(shown) ? t('machine.down') : toneLabel(health(m))} />, m, nodeSlots(shown)) : null}
+                {shown ? nodePanel(shown) : null}
               </Fragment>
             )
           })}
         </View>
-      ) : (
+      ) : nodes.length ? null : (
         <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, borderWidth: 1, borderStyle: 'dashed', borderColor: c.border }}>
           <Icon name="Server" size={15} color={c.foregroundMuted} />
           <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>{t('machine.none')}</Text>

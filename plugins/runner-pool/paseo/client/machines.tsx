@@ -96,8 +96,10 @@ function DetailBody({ x, m, s, d }: { x: Ctx; m: Machine; s: Sample | undefined;
 }
 
 /** A machine's resources now (tiles that open details) and over the chosen range (charts that follow the pointer). */
-export function MachineMetrics({ x, m, hoverT, onHover, from, children }: {
-  x: Ctx; m: Machine; hoverT: number | null; onHover: (t: number | null) => void; from: string; children?: ReactNode
+export function MachineMetrics({ x, m, hoverT, onHover, from, columns, children }: {
+  x: Ctx; m: Machine; hoverT: number | null; onHover: (t: number | null) => void; from: string
+  /** Columns the range holds when its history is full. */
+  columns: number; children?: ReactNode
 }) {
   const [open, setOpen] = useState<Detail | null>(null)
   const s = m.history[m.history.length - 1]
@@ -143,11 +145,11 @@ export function MachineMetrics({ x, m, hoverT, onHover, from, children }: {
       <View style={{ gap: 6 }}>
         <Text style={{ color: x.c.foregroundMuted, fontSize: 12 }}>{x.t('m.cpuChart')}</Text>
         <Chart x={x} times={times} layers={[{ label: x.t('m.cpu'), color: series(x, 0), values: m.history.map(h => h.cpu) }]}
-          hoverT={hoverT} onHover={onHover} format={pctText} guide={0.9} from={from} to={x.t('cpu.now')} height={64} />
+          hoverT={hoverT} onHover={onHover} format={pctText} guide={0.9} from={from} slots={columns} to={x.t('cpu.now')} height={64} />
       </View>
       <View style={{ gap: 6 }}>
         <Text style={{ color: x.c.foregroundMuted, fontSize: 12 }}>{x.t('m.memChart')}</Text>
-        <Chart x={x} times={times} layers={memLayers} hoverT={hoverT} onHover={onHover} format={pctText} from={from} to={x.t('cpu.now')} height={64} />
+        <Chart x={x} times={times} layers={memLayers} hoverT={hoverT} onHover={onHover} format={pctText} from={from} slots={columns} to={x.t('cpu.now')} height={64} />
       </View>
       {m.uptime ? <Text style={{ color: x.c.foregroundMuted, fontSize: 11 }}>{[m.model, x.t('m.up', { d: dur(x, m.uptime) })].filter(Boolean).join(' · ')}</Text> : null}
     </View>
