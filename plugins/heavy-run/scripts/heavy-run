@@ -151,6 +151,8 @@ def need_of(label):
             return False  # spreads over its own workers whatever the filter
         if COMMIT.search(seg):
             return True  # its hooks lint staged files; a hooked push stays big (its hooks run whole checks)
+        if re.search(r"\b(?:npm|pnpm|yarn|bun)\s+(?:ci|install|i)(?=\s|$)", seg):
+            return True  # mostly downloads and file writes: one core is enough
         lint = LINTER.search(seg)
         if lint:  # small only when every path is a named file: not `.`, a directory or a glob
             paths = [a for a in lint.group(1).split() if not a.startswith("-") and not a.isdigit()]

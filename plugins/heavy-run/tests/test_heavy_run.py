@@ -260,11 +260,12 @@ class SizeTest(unittest.TestCase):
                  "npx prettier --check src/a.ts && npx eslint src/a.ts src/b.tsx",
                  "npx eslint --max-warnings 0 src/a.ts", "ruff check app/x.py", "uv run ruff format app/x.py",
                  "npx markdownlint-cli2 docs/a.md", "markdownlint README.md",
+                 "npm ci --no-audit --no-fund", "pnpm install --frozen-lockfile", "npm ci --prefix /tmp/x",
                  "git add a && git commit -m x", "git status && git add -A && git commit -qm x && git log -1",
                  "npx prettier --write $(cat /tmp/changed)", "npx eslint `cat /tmp/changed`",
                  "npx eslint $(git diff --name-only origin/main -- '*.ts' | rg -v d.ts)"]
         big = ["npx vitest run", "uv run pytest tests/", "npx vitest run src/pages src/components",
-               "npm run build", "npm run typecheck", "npx eslint $(git ls-files)",
+               "npm run build", "npm run typecheck", "npx eslint $(git ls-files)", "npm ci && npm test",
                "npx vitest related --run src/components/table/DataTable.tsx",
                "npx jest --findRelatedTests src/a.ts", "npx jest --onlyChanged",
                "npx vitest run --changed origin/main",
