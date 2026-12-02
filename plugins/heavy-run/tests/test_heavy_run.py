@@ -438,7 +438,7 @@ class StatusJsonTest(unittest.TestCase):
             p.wait()
 
     def test_runs_name_their_wrapper_and_a_terminated_wait_leaves_the_queue(self):
-        self.env["HEAVY_REMOTE_CONF"] = os.path.join(self.dir, "none")  # no node: each status call stays fast
+        self.env["HEAVY_NODES"] = os.path.join(self.dir, "none")  # no node: each status call stays fast
         big = dict(self.env, HEAVY_SIZE="big")
         first = subprocess.Popen([RUN, "sleep 30"], env=big)
         second = None
@@ -533,10 +533,10 @@ class RemoteTest(unittest.TestCase):
         with open(os.path.join(self.home, ".bash_profile"), "w") as f:
             f.write(f"export PATH={self.bin}:$PATH\n")  # the login shell on the node finds the fakes first
 
-    def run_here(self, cmd, host="node"):
+    def run_here(self, cmd, host="node", nodes=None):
         with open(self.conf, "w") as f:
-            f.write(f"host={host}\nslots=1\n")
-        env = dict(BASE, HOME=self.home, HEAVY_DIR=os.path.join(self.tmp, "tokens"), HEAVY_REMOTE_CONF=self.conf,
+            f.write(nodes or f"{host} slots=1\n")
+        env = dict(BASE, HOME=self.home, HEAVY_DIR=os.path.join(self.tmp, "tokens"), HEAVY_NODES=self.conf,
                    PATH=f"{self.bin}:{os.environ['PATH']}",
                    HEAVY_REMOTE_SSH=self.ssh, HEAVY_TOKENS="3", HEAVY_BIG="2", HEAVY_SMALL_LANE="0",
                    HEAVY_MEM_MIN="0", HEAVY_WAIT_MAX="30")
@@ -689,7 +689,7 @@ class RemoteTest(unittest.TestCase):
         tokens = os.path.join(self.tmp, "tokens")
         os.makedirs(tokens, exist_ok=True)
         held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(3)]  # this machine is full
-        node = try_hold(os.path.join(tokens, "remote0.lock"))  # and so is the node, for now
+        node = try_hold(os.path.join(tokens, "remote-node-0.lock"))  # and so is the node, for now
         threading.Timer(3, os.close, [node]).start()
         p, out = self.run_here("npm run type-check > out.txt 2>&1")
         for fd in held:
@@ -701,7 +701,7 @@ class RemoteTest(unittest.TestCase):
         tokens = os.path.join(self.tmp, "tokens")
         os.makedirs(tokens, exist_ok=True)
         held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(2)]  # one token left: it takes it and waits
-        node = try_hold(os.path.join(tokens, "remote0.lock"))
+        node = try_hold(os.path.join(tokens, "remote-node-0.lock"))
         threading.Timer(3, os.close, [node]).start()
         p, out = self.run_here("npm run type-check > out.txt 2>&1")
         for fd in held:
@@ -720,10 +720,10 @@ class RemoteTest(unittest.TestCase):
         tokens = os.path.join(self.tmp, "tokens")
         os.makedirs(tokens, exist_ok=True)
         held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(3)] + [
-            try_hold(os.path.join(tokens, "remote0.lock"))]
+            try_hold(os.path.join(tokens, "remote-node-0.lock"))]
         with open(self.conf, "w") as f:
-            f.write("host=node\nslots=1\n")
-        env = dict(BASE, HOME=self.home, HEAVY_DIR=tokens, HEAVY_REMOTE_CONF=self.conf,
+            f.write("node slots=1\n")
+        env = dict(BASE, HOME=self.home, HEAVY_DIR=tokens, HEAVY_NODES=self.conf,
                    HEAVY_REMOTE_SSH=self.ssh, HEAVY_TOKENS="3", HEAVY_BIG="2", HEAVY_SMALL_LANE="0", HEAVY_MEM_MIN="0",
                    HEAVY_WAIT_MAX="30")
         p = subprocess.Popen([RUN, "npm run type-check > out.txt 2>&1"], cwd=self.repo, env=env,
@@ -742,14 +742,58 @@ class RemoteTest(unittest.TestCase):
             for fd in held:
                 os.close(fd)
 
-    def test_status_json_shows_the_node(self):
+    def env_for(self, **kw):
+        return dict(BASE, HOME=self.home, HEAVY_DIR=os.path.join(self.tmp, "tokens"), HEAVY_NODES=self.conf,
+                    HEAVY_REMOTE_SSH=self.ssh, **kw)
+
+    def test_status_json_lists_every_node_with_its_runs(self):
         with open(self.conf, "w") as f:
-            f.write("host=node\nslots=2\n")
-        env = dict(BASE, HOME=self.home, HEAVY_DIR=os.path.join(self.tmp, "tokens"), HEAVY_REMOTE_CONF=self.conf,
-                   HEAVY_REMOTE_SSH=self.ssh)
-        s = json.loads(subprocess.run([RUN, "--status", "--json"], capture_output=True, text=True, env=env).stdout)
-        self.assertEqual((s["remote"]["host"], s["remote"]["slots"], s["remote"]["running"]), ("node", 2, []))
+            f.write("# two machines\nnode slots=2\ndown  # off today\n")
+        tokens = os.path.join(self.tmp, "tokens")
+        os.makedirs(tokens, exist_ok=True)
+        fd = try_hold(os.path.join(tokens, "remote-node-1.lock"))
+        try:
+            s = json.loads(subprocess.run([RUN, "--status", "--json"], capture_output=True, text=True,
+                                          env=self.env_for()).stdout)
+        finally:
+            os.close(fd)
+        a, b = s["nodes"]
+        self.assertEqual((a["host"], a["slots"], [r["cmd"] for r in a["running"]]), ("node", 2, ["held by test"]))
+        self.assertEqual((b["host"], b["slots"], b["running"], b["load"]), ("down", 2, [], None))
         self.assertTrue(s["runs_log"].endswith("runs.jsonl"))
+
+    def test_a_check_skips_a_node_it_cannot_reach_and_takes_the_next(self):
+        p, out = self.run_here("npm run type-check > out.txt 2>&1", nodes="down slots=1\nnode slots=1\n")
+        self.assertIn("node down unreachable", p.stderr)
+        self.assertIn("running on node", p.stderr)
+        self.assertEqual(self.runs()[-1]["host"], "node")
+
+    def test_a_check_takes_the_node_with_the_most_slots_free(self):
+        tokens = os.path.join(self.tmp, "tokens")
+        os.makedirs(tokens, exist_ok=True)
+        fd = try_hold(os.path.join(tokens, "remote-a-0.lock"))  # a: 1 of 2 busy; b: 0 of 1
+        try:
+            p, _ = self.run_here("npm run type-check > out.txt 2>&1", nodes="a slots=2\nb slots=1\n")
+        finally:
+            os.close(fd)
+        self.assertIn("running on b", p.stderr)
+
+    def test_add_node_checks_the_machine_and_writes_one_line_per_node(self):
+        os.remove(self.conf) if os.path.exists(self.conf) else None
+        add = lambda *a: subprocess.run([RUN, "--add-node", *a], capture_output=True, text=True, env=self.env_for())
+        p = add("node", "slots=2")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertRegex(p.stdout, r"ok\s+git")
+        add("desk", "slots=3", "workers=2")
+        add("node", "slots=4")  # updates its line, keeps the other
+        with open(self.conf) as f:
+            self.assertEqual(f.read().splitlines(), ["desk slots=3 workers=2", "node slots=4"])
+        p = add("down")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("cannot reach down", p.stdout)
+        subprocess.run([RUN, "--remove-node", "desk"], capture_output=True, env=self.env_for())
+        with open(self.conf) as f:
+            self.assertEqual(f.read().splitlines(), ["node slots=4"])
 
 
 class ScriptStepsTest(unittest.TestCase):
@@ -764,7 +808,7 @@ class ScriptStepsTest(unittest.TestCase):
         make_hook(os.path.join(self.bin, "vitest"), "#!/bin/sh\necho ran > vitest.txt\nexit 4\n")
         self.env = dict(BASE, PATH=f"{self.bin}:{os.environ['PATH']}", HEAVY_DIR=self.tokens, HEAVY_TOKENS="3",
                         HEAVY_BIG="3", HEAVY_SMALL_LANE="0", HEAVY_MEM_MIN="0", HEAVY_WAIT_MAX="30",
-                        HEAVY_REMOTE_CONF=os.path.join(self.dir, "none"))
+                        HEAVY_NODES=os.path.join(self.dir, "none"))
 
     def script(self, body):
         with open(os.path.join(self.dir, "s.sh"), "w") as f:

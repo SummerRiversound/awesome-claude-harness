@@ -7,6 +7,8 @@
   heavy-run --status --json            the same as one JSON object
   heavy-run --reap [--kill]            your orphaned test/build processes (parent gone, >30 min)
   heavy-run --size <command>           print the size heavy-run would give the command
+  heavy-run --add-node <ssh host> [slots=N] [workers=N]   check a machine and send checks to it too
+  heavy-run --remove-node <ssh host>
 
 Every session on this computer draws from one pool of HEAVY_TOKENS tokens (default: cores - 1).
 A whole suite, build, e2e run or a push that runs a pre-push hook takes HEAVY_BIG tokens
@@ -29,11 +31,13 @@ a shared token only while it leaves enough for that first big run. A new run als
 free memory is under HEAVY_MEM_MIN percent (default 15) and someone else holds tokens. A run that
 waits HEAVY_WAIT_MAX seconds (default 1800) gives up with exit 75.
 
-A remote node takes whole checks that only read the tree (npm run type-check / lint / test, vitest run
+Nodes, other machines reached by ssh, take whole checks that only read the tree (npm run type-check / lint / test, vitest run
 or related, tsc, eslint, uv run pytest / pyright, optionally after timeout N, nice or VAR=value; not with --fix, -u, --write,
 --coverage, --changed or a path of this machine; output
-redirections and a pipe into tail or head stay here). ~/.config/heavy-run/remote holds host=<ssh host>,
-optionally slots=N (default 2) and workers=N. The working tree as it is (uncommitted edits and new
+redirections and a pipe into tail or head stay here). ~/.config/heavy-run/nodes lists them, one line each:
+<ssh host> [slots=N] [workers=N] (slots default 2); --add-node writes it. A check takes a free slot on the
+node with the largest share of its slots free; one that fails to reach or set up a node tries the next,
+then the tokens here. The working tree as it is (uncommitted edits and new
 files, not ignored ones) goes over as a parentless git commit, npm ci (or uv sync) runs there when
 package-lock.json (or uv.lock) changed, and the check runs with its output streamed back. Ports this
 machine's Docker containers publish are forwarded to the same ports there, so a test reaches the
@@ -100,7 +104,7 @@ TAKES_WORKERS = re.compile(r"\b(?:pytest|playwright|jest|vitest|mocha|make|cargo
 
 
 # Remote node: a whole check that only reads the tree may run on another machine reached by ssh.
-REMOTE_CONF = os.path.expanduser(os.environ.get("HEAVY_REMOTE_CONF", "~/.config/heavy-run/remote"))
+NODES_CONF = os.path.expanduser(os.environ.get("HEAVY_NODES", "~/.config/heavy-run/nodes"))
 # One kept-open connection: a fresh ssh costs seconds, a reused one a few ms, and the ports forwarded for a run
 # stay on it for the next.
 REMOTE_SSH = os.environ.get("HEAVY_REMOTE_SSH", "ssh -o BatchMode=yes -o ConnectTimeout=5 -o ControlMaster=auto "
@@ -525,7 +529,7 @@ def status(as_json=False):
                          "cwd": h.get("cwd"), "since": h.get("since")} for h in hs],
             "waiting": [{"pid": h.get("pid"), "tokens": h.get("tokens"), "cmd": h.get("cmd"), "cwd": h.get("cwd"),
                          "since": h.get("since"), "node": bool(h.get("node"))} for h in waiting],
-            "services": services, "remote": remote_status(), "runs_log": RUNS}))
+            "services": services, "nodes": nodes_status(), "runs_log": RUNS}))
         return
     print(f"cores {CORES}, tokens {TOKENS} (narrow run 1, whole suite or build {BIG}, {LANE} kept for narrow runs), "
           f"wait limit {WAIT_MAX}s, memory floor {MEM_MIN}%")
@@ -536,30 +540,40 @@ def status(as_json=False):
         print(f"  waiting [{h.get('tokens', '?')}] {h.get('cmd', '?')}  (since {h.get('since', '?')})")
     if SERVICES:
         print(f"  services: {services}")
-    for p in sorted(glob.glob(f"{DIR}/remote*.lock")):
-        if not is_free(p):
-            h = holder(p) or {}
-            print(f"  remote {(remote_conf() or {}).get('host', '?')}: {h.get('cmd', '?')}  (since {h.get('since', '?')})")
+    for n in nodes():
+        busy = [holder(slot_path(n["host"], i)) or {} for i in range(n["slots"]) if not is_free(slot_path(n["host"], i))]
+        print(f"  node {n['host']}: {len(busy)} of {n['slots']} slots{' (unreachable)' if node_down(n['host']) else ''}")
+        for h in busy:
+            print(f"    {h.get('cmd', '?')}  (since {h.get('since', '?')})")
 
 
-def remote_status():
-    """The node from the remote config: host, slots, its runs from this machine, down or not, and its load."""
-    conf = remote_conf()
-    if not conf:
-        return None
-    running = [{"pid": h.get("pid"), "cmd": h.get("cmd"), "cwd": h.get("cwd"), "since": h.get("since")}
-               for p in sorted(glob.glob(f"{DIR}/remote*.lock")) if not is_free(p) for h in [holder(p) or {}]]
-    out = {"host": conf["host"], "slots": int(conf.get("slots", 2)), "running": running, "down": remote_down(),
-           "load": None, "cores": None}
-    if not out["down"]:
-        try:
-            p = subprocess.run(shlex.split(REMOTE_SSH) + [conf["host"], "cat /proc/loadavg; getconf _NPROCESSORS_ONLN"],
-                               capture_output=True, text=True, timeout=8)
-            w = p.stdout.split()
-            if p.returncode == 0 and len(w) >= 6:
-                out["load"], out["cores"] = [float(x) for x in w[:3]], int(w[-1])
-        except (OSError, subprocess.TimeoutExpired, ValueError):
-            pass
+def node_load(host):
+    """(1, 5 and 15 minute load, cores) of a node, or (None, None)."""
+    try:
+        p = subprocess.run(shlex.split(REMOTE_SSH) + [host, "cat /proc/loadavg; getconf _NPROCESSORS_ONLN"],
+                           capture_output=True, text=True, timeout=8)
+        w = p.stdout.split()
+        if p.returncode == 0 and len(w) >= 6:
+            return [float(x) for x in w[:3]], int(w[-1])
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        pass
+    return None, None
+
+
+def nodes_status():
+    """Each configured node: host, slots, its runs from this machine, down or not, and its load (read in parallel)."""
+    from concurrent.futures import ThreadPoolExecutor
+    conf = nodes()
+    out = []
+    for n in conf:
+        running = [{"pid": h.get("pid"), "cmd": h.get("cmd"), "cwd": h.get("cwd"), "since": h.get("since"), "host": n["host"]}
+                   for i in range(n["slots"]) for p in [slot_path(n["host"], i)] if not is_free(p) for h in [holder(p) or {}]]
+        out.append({"host": n["host"], "slots": n["slots"], "running": running, "down": node_down(n["host"]),
+                    "load": None, "cores": None})
+    up = [o for o in out if not o["down"]]
+    with ThreadPoolExecutor(max_workers=max(1, len(up))) as pool:
+        for o, (load, cores) in zip(up, pool.map(node_load, [o["host"] for o in up])):
+            o["load"], o["cores"] = load, cores
     return out
 
 
@@ -603,7 +617,6 @@ def worker_args(argv, n):
 
 
 RUNS = f"{DIR}/runs.jsonl"
-DOWN = f"{DIR}/remote-down"
 DOWN_FOR = 120  # seconds a node that did not answer is skipped, so a check does not dial it each time
 SETUP_FOR = 1800  # seconds a repository whose install failed on the node runs here, so each check does not retry it
 
@@ -627,21 +640,40 @@ def log_run(**rec):
         pass
 
 
-def remote_down():
+def nodes():
+    """The nodes in the config, in its order: one line each, `<ssh host> [slots=N] [workers=N]`, # comments allowed.
+    slots defaults to 2; workers to the node's cores - 1 split over its slots."""
     try:
-        return time.time() - os.path.getmtime(DOWN) < DOWN_FOR
+        with open(NODES_CONF) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        w = line.split("#", 1)[0].split()
+        if w and "=" not in w[0]:
+            n = dict(x.split("=", 1) for x in w[1:] if "=" in x)
+            out.append({"host": w[0], "slots": max(1, int(n.get("slots", 2))), "workers": n.get("workers")})
+    return out
+
+
+def flag_recent(path, within):
+    try:
+        return time.time() - os.path.getmtime(path) < within
     except OSError:
         return False
 
 
-def remote_conf():
-    """host=, slots= (default 2) and workers= (default: the remote's cores - 1 split over the slots)."""
-    try:
-        with open(REMOTE_CONF) as f:
-            conf = dict(l.split("=", 1) for l in f.read().split() if "=" in l)
-    except OSError:
-        return None
-    return conf if conf.get("host") else None
+def down_path(host):
+    return f"{DIR}/remote-down-{host}"
+
+
+def node_down(host):
+    return flag_recent(down_path(host), DOWN_FOR)
+
+
+def slot_path(host, i):
+    return f"{DIR}/remote-{host}-{i}.lock"
 
 
 def git_out(*args, cwd=None, env=None):
@@ -703,7 +735,7 @@ def top_level_steps(text):
 def remote_plan(argv, label):
     """What to run on the node and where it lives here, or None when this check stays here. One step of a
     chain may go: the check, while the light steps around it (echo, tail, rg on its log) run here."""
-    conf = remote_conf()
+    conf = nodes()
     steps = top_level_steps(label if len(argv) == 1 else shlex.join(argv)) if conf else None
     if not steps:
         return None
@@ -726,7 +758,7 @@ def remote_plan(argv, label):
         return None
     # Named after the repository, not the worktree: every worktree of it reuses the node's installed dependencies.
     common = git_out("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=top) or os.path.join(top, ".git")
-    return {"conf": conf, "cmd": m["cmd"].strip(), "rest": m["rest"], "top": top, "lock": lock,
+    return {"nodes": conf, "tried": set(), "cmd": m["cmd"].strip(), "rest": m["rest"], "top": top, "lock": lock,
             "repo": os.path.basename(os.path.dirname(common)),
             "before": "".join(steps[:i]), "after": "".join(steps[i + 1:])}
 
@@ -740,32 +772,40 @@ def docker_ports():
     return sorted({int(x) for line in p.stdout.splitlines() for x in DOCKER_PORT.findall(line)}) if p.returncode == 0 else []
 
 
-def remote_slot(plan, label):
-    """A free node slot as (fd, index), or None."""
-    for i in range(int(plan["conf"].get("slots", 2))):
-        fd = try_lock(f"{DIR}/remote{i}.lock")
-        if fd is not None:
-            mark(fd, label, 0)
-            return fd, i
+def usable(plan, node):
+    """Why this node cannot take the plan's check now, or None."""
+    if node["host"] in plan["tried"]:
+        return "tried"
+    if node_down(node["host"]):
+        return f"{node['host']} recently unreachable"
+    if flag_recent(setup_failed_path(plan, node), SETUP_FOR):
+        return f"setup of {plan['repo']} on {node['host']} failed recently"
     return None
 
 
-def setup_failed_path(plan):
-    return f"{DIR}/remote-setup-failed-{plan['repo']}"
+def remote_slot(plan, label):
+    """A free slot as (fd, node, index) on the usable node with the largest share of its slots free, or None."""
+    def free_share(n):
+        return sum(is_free(slot_path(n["host"], i)) for i in range(n["slots"])) / n["slots"]
+    for node in sorted((n for n in plan["nodes"] if not usable(plan, n)), key=free_share, reverse=True):
+        for i in range(node["slots"]):
+            fd = try_lock(slot_path(node["host"], i))
+            if fd is not None:
+                mark(fd, label, 0, host=node["host"])
+                return fd, node, i
+    return None
 
 
-def setup_failed(plan):
-    try:
-        return time.time() - os.path.getmtime(setup_failed_path(plan)) < SETUP_FOR
-    except OSError:
-        return False
+def setup_failed_path(plan, node):
+    return f"{DIR}/remote-setup-failed-{node['host']}-{plan['repo']}"
 
 
-def remote_exec(plan, fd, slot, label, t0):
-    """Runs the check on the node and exits with its code. On a setup failure, returns why (the check then
-    runs here)."""
-    conf, top = plan["conf"], plan["top"]
-    host, ssh = conf["host"], shlex.split(REMOTE_SSH)
+def remote_exec(plan, fd, node, slot, label, t0):
+    """Runs the check on the node and exits with its code. On a failure, returns why: the node is left out of
+    this run, and the check takes another node or the tokens here."""
+    top = plan["top"]
+    host, ssh = node["host"], shlex.split(REMOTE_SSH)
+    plan["tried"].add(host)
     base = f".cache/heavy-run-remote/{plan['repo']}/slot{slot}"
     rel = os.path.relpath(os.getcwd(), top)
 
@@ -779,16 +819,16 @@ def remote_exec(plan, fd, slot, label, t0):
     try:
         p = remote(f"mkdir -p {base} && cd {base} && {{ [ -d .git ] || git init -q; }} && getconf _NPROCESSORS_ONLN", timeout=60)
         if p.returncode != 0:
-            open(DOWN, "w").close()
-            return say(f"remote {host} unreachable or not ready, running here" + (f": {p.stderr.strip()[-200:]}" if p.stderr.strip() else ""))
+            open(down_path(host), "w").close()
+            return say(f"node {host} unreachable or not ready" + (f": {p.stderr.strip()[-200:]}" if p.stderr.strip() else ""))
         sha = snapshot(top)
         if not sha:
-            return say("could not snapshot the working tree, running here")
-        n = conf.get("workers") or str(max(1, (int((p.stdout.split() or ["2"])[-1]) - 1) // max(1, int(conf.get("slots", 2)))))
+            return say("could not snapshot the working tree")
+        n = node["workers"] or str(max(1, (int((p.stdout.split() or ["2"])[-1]) - 1) // node["slots"]))
         push = subprocess.run(["git", "push", "-q", "--no-verify", "-f", f"{host}:{base}", f"{sha}:refs/heavy/run"],
                               cwd=top, capture_output=True, text=True, env=dict(os.environ, GIT_SSH_COMMAND=REMOTE_SSH))
         if push.returncode != 0:
-            return say(f"could not send the tree to {host}, running here: {push.stderr.strip()[-200:]}")
+            return say(f"could not send the tree to {host}: {push.stderr.strip()[-200:]}")
         lock = plan["lock"]
         # The slots share one Cargo build dir, so a Rust extension in the uv project compiles once, not per slot.
         install = ("npm ci --no-audit --no-fund --loglevel=error" if lock == "package-lock.json" else
@@ -799,8 +839,8 @@ def remote_exec(plan, fd, slot, label, t0):
                 f"{install} && echo \"$h\" > .heavy-{lock}; fi")
         p = remote(prep, timeout=1800)
         if p.returncode != 0:
-            open(setup_failed_path(plan), "w").close()
-            return say(f"setup on {host} failed, running here: {(p.stderr or p.stdout).strip()[-300:]}")
+            open(setup_failed_path(plan, node), "w").close()
+            return say(f"setup on {host} failed: {(p.stderr or p.stdout).strip()[-300:]}")
         caps = " ".join(f"{k}={n}" for k in ("HEAVY_WORKERS", "VITEST_MAX_WORKERS", "VITEST_MAX_THREADS", "VITEST_MAX_FORKS"))
         script = (f"cd {base}/{rel} && echo $$ > ~/{base}/.heavy-pid && exec env {caps} VITEST_MIN_THREADS=1 "
                   f"VITEST_MIN_FORKS=1 {plan['cmd']}")
@@ -828,7 +868,7 @@ def remote_exec(plan, fd, slot, label, t0):
                 cwd=os.path.basename(os.getcwd()), note=None)
         sys.exit(code)
     except (OSError, subprocess.TimeoutExpired, ValueError) as e:
-        return say(f"remote {host} failed ({e}), running here")
+        return say(f"node {host} failed ({e})")
     finally:
         os.close(fd)
 
@@ -843,17 +883,18 @@ def run(argv):
         run_steps(script)
     need, t0, note = need_of(label), time.time(), None
     plan = remote_plan(argv, label)
-    if plan and remote_down():
-        plan, note = None, f"remote {plan['conf']['host']} recently unreachable"
-    elif plan and setup_failed(plan):
-        plan, note = None, f"setup of {plan['repo']} on {plan['conf']['host']} failed recently"
+    if plan:
+        why = [usable(plan, n) for n in plan["nodes"]]
+        if all(why):
+            plan, note = None, "; ".join(why)
     svc = acquire_lock(SVC, label, "the shared service stack") if SERVICES and re.search(SERVICES, label) else None
     while True:
         got = acquire_tokens(need, label, (lambda: remote_slot(plan, label)) if plan else None)
         if not isinstance(got, tuple):
             break
         note = remote_exec(plan, *got, label, t0)  # exits when the check ran there
-        plan = None
+        if all(usable(plan, n) for n in plan["nodes"]):
+            plan = None
     mine, t1 = got, time.time()
     n = str(len(mine))
     flags = os.environ.get("MAKEFLAGS", "")
@@ -909,6 +950,68 @@ def run(argv):
     sys.exit(done["code"])
 
 
+# What a node needs for each kind of check, checked by --add-node.
+NEEDS = [("git", "every check (the working tree goes over as a git commit)", True),
+         ("node", "npm checks (type check, lint, vitest)", False), ("npm", "npm checks", False),
+         ("uv", "Python checks (uv run pytest / pyright)", False),
+         ("cargo", "Python projects with Rust extensions", False), ("cc", "Rust extensions (a C linker)", False)]
+
+
+def write_nodes(keep, line=None):
+    os.makedirs(os.path.dirname(NODES_CONF), exist_ok=True)
+    tmp = f"{NODES_CONF}.{os.getpid()}"
+    with open(tmp, "w") as f:
+        f.writelines(keep + ([line + "\n"] if line else []))
+    os.replace(tmp, NODES_CONF)
+
+
+def config_lines(drop):
+    try:
+        with open(NODES_CONF) as f:
+            lines = f.readlines()
+    except OSError:
+        return []
+    return [l for l in lines if (l.split("#", 1)[0].split() or [None])[0] != drop]
+
+
+def add_node(host, opts):
+    """Checks that a node answers over ssh and has what checks need there, then adds or updates its line."""
+    probe = ("getconf _NPROCESSORS_ONLN; for t in " + " ".join(t for t, _, _ in NEEDS) +
+             "; do command -v $t >/dev/null 2>&1 && echo have $t || echo miss $t; done")
+    try:
+        p = subprocess.run(shlex.split(REMOTE_SSH) + [host, f"bash -lc {shlex.quote(probe)}"],
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        p = None
+        err = str(e)
+    if p is None or p.returncode != 0:
+        print(f"[heavy-run] cannot reach {host} over ssh without a password: {(p.stderr.strip() if p else err)[-300:]}")
+        print("  Add the host to ~/.ssh/config with a key this machine can use (ssh-copy-id), then run this again.")
+        sys.exit(1)
+    words = p.stdout.split()
+    cores = int(words[0]) if words and words[0].isdigit() else None
+    missing = {words[i + 1] for i, w in enumerate(words[:-1]) if w == "miss"}
+    for tool, what, required in NEEDS:
+        print(f"  {'missing' if tool in missing else 'ok':7} {tool:6} {what}")
+    if any(required and tool in missing for tool, _, required in NEEDS):
+        sys.exit(f"[heavy-run] {host} needs git on the PATH of a login shell; nothing was added")
+    o = dict(x.split("=", 1) for x in opts if "=" in x)
+    slots = o.get("slots") or str(max(1, (cores or 3) // 3))
+    line = " ".join([host, f"slots={slots}"] + ([f"workers={o['workers']}"] if o.get("workers") else []))
+    write_nodes(config_lines(host), line)
+    print(f"[heavy-run] {host}: {cores or '?'} cores, {slots} slots; written to {NODES_CONF}")
+    if missing:
+        print("[heavy-run] checks that need a missing tool fail to set up there and run here instead; install it on "
+              "the node (cc: `sudo apt-get install build-essential` on Debian or Ubuntu, `xcode-select --install` "
+              "on macOS) and run --add-node again")
+
+
+def remove_node(host):
+    keep = config_lines(host)
+    write_nodes(keep)
+    print(f"[heavy-run] {host} removed from {NODES_CONF}")
+
+
 def main():
     os.makedirs(DIR, exist_ok=True)
     a = sys.argv[1:]
@@ -920,6 +1023,10 @@ def main():
         reap("--kill" in a)
     elif a[0] == "--step" and len(a) > 1:
         run_step(a[1:])
+    elif a[0] == "--add-node" and len(a) > 1:
+        add_node(a[1], a[2:])
+    elif a[0] == "--remove-node" and len(a) > 1:
+        remove_node(a[1])
     elif a[0] == "--size":
         print("small" if need_of(" ".join(a[1:])) == 1 else "big")
     else:

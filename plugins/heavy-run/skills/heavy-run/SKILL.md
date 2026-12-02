@@ -45,6 +45,14 @@ stopped too, including a server you started inside it with `&`.
 4. `heavy-run --reap` lists test workers whose parent died more than 30 minutes ago;
    `--reap --kill` stops them. Ask before killing.
 
+## Other machines
+
+When the user has another machine (a desktop, a spare laptop, a server) reachable over ssh, attach it
+with `heavy-run --add-node <ssh host>`; repeat for each machine. It reports what the machine lacks
+(git, Node.js, uv, Rust, a C compiler) and for which checks; installing those is the user's step on that
+machine. Whole checks then go to a free node slot, and narrowed ones when they would otherwise wait.
+`heavy-run --status` shows each node's slots; `--remove-node <ssh host>` takes one off.
+
 ## Settings (environment variables, in `settings.json` under `env`)
 
 | Variable | Default | What it sets |
