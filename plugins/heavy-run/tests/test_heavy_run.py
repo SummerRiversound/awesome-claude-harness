@@ -533,6 +533,23 @@ class RemoteTest(unittest.TestCase):
         self.assertEqual(p.returncode, 3, p.stderr)
         self.assertIn(f"cwd={self.repo} ", out)
 
+    def test_a_check_followed_by_light_steps_runs_there_and_the_steps_run_here(self):
+        p, out = self.run_here("npm run type-check > out.txt 2>&1; echo exit=$?; tail -1 out.txt")
+        self.assertIn("running on node", p.stderr)
+        self.assertIn("exit=3", p.stdout)  # the check's code, read here after it ran there
+        self.assertIn("a=changed", out)
+        p, _ = self.run_here("npm run type-check > out.txt 2>&1 && echo ok || echo failed")
+        self.assertIn("running on node", p.stderr)
+        self.assertIn("failed", p.stdout)
+
+    def test_a_chain_with_a_second_heavy_step_or_a_cd_stays_here(self):
+        for cmd in ("npm run lint > out.txt 2>&1; npm run type-check >> out.txt 2>&1",
+                    "cd . && npm run type-check > out.txt 2>&1",
+                    "echo 'a; npm run lint' > /dev/null; npm run type-check > out.txt 2>&1 <<EOF\nx\nEOF"):
+            with self.subTest(cmd=cmd):
+                p, _ = self.run_here(cmd)
+                self.assertNotIn("running on node", p.stderr)
+
     def test_commands_that_write_files_or_name_local_paths_stay_here(self):
         for cmd in ("npm run lint -- --fix > out.txt 2>&1", f"npm run lint -- {self.repo} > out.txt 2>&1",
                     "npm run type-check -- -u > out.txt 2>&1"):
