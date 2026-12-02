@@ -1,0 +1,8 @@
+{
+  "id": "runner-pool",
+  "name": "Runner Pool",
+  "description": "How the Claude sessions on this machine share CPU through runner-pool: tokens in use, the queue, the remote nodes, and recent runs.",
+  "requirements": {
+    "paseo": ">=0.18.2"
+  }
+}

@@ -1,0 +1,950 @@
+"""Run: python3 -m unittest discover -s plugins/runner-pool/tests"""
+import json, os, shlex, subprocess, sys, tempfile, threading, time, unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GUARD = os.path.join(ROOT, "hooks", "guard.py")
+RUN = os.path.join(ROOT, "scripts", "runner-pool")
+# The user's own RUNNER_POOL_* settings must not leak into the tests.
+BASE = {k: v for k, v in os.environ.items() if not k.startswith("RUNNER_POOL_")}
+
+
+def hook_output(cmd, cwd="/tmp", env=None, **call):
+    """The hook's JSON answer ({} when silent); fails the test if the hook logged an error."""
+    call.setdefault("tool_input", {"command": cmd})
+    with tempfile.TemporaryDirectory() as home:
+        out = subprocess.run([sys.executable, "-I", GUARD], input=json.dumps(dict(call, cwd=cwd)),
+                             capture_output=True, text=True, env=dict(BASE, HOME=home, **(env or {}))).stdout
+        assert not os.path.exists(os.path.join(home, ".cache", "runner-pool", "guard-errors.log")), cmd
+    return json.loads(out)["hookSpecificOutput"] if out.strip() else {}
+
+
+def decide(cmd, cwd="/tmp", env=None):
+    """The hook's decision (deny, ask, allow) or None."""
+    return hook_output(cmd, cwd, env).get("permissionDecision")
+
+
+def guard(cmd, cwd="/tmp", env=None):
+    """Whether the hook stops the command as written: it rewrites it through runner-pool or denies it."""
+    out = hook_output(cmd, cwd, env)
+    return "updatedInput" in out or out.get("permissionDecision") == "deny"
+
+
+def rewritten(cmd, cwd="/tmp", env=None):
+    return hook_output(cmd, cwd, env).get("updatedInput", {}).get("command")
+
+
+def make_hook(path, body="#!/bin/sh\n"):
+    with open(path, "w") as f:
+        f.write(body)
+    os.chmod(path, 0o755)
+
+
+class GuardTest(unittest.TestCase):
+    def test_catches_heavy_commands_in_any_disguise(self):
+        for cmd in ["npx vitest run", "timeout 600 npx vitest run", "uv run python -m pytest tests",
+                    ".venv/bin/pytest", "node_modules/.bin/vitest run", "uv run --frozen pytest tests/unit -q",
+                    "pre-commit run --all-files", "runner-pool --status && uv run pytest tests/",
+                    "cd web && npm test", "make -C api test", "docker compose up -d --build",
+                    "FOO=1 nice -n 5 npm run build", "echo $(npx tsc --noEmit)", "npm ci",
+                    "ls\npytest -x", "./gradlew build", "pnpm --filter web test", "pnpm -r test",
+                    "npm -w web run build", "yarn workspace web test", "turbo run test", "npx nx run-many -t test",
+                    "go test ./...", "cargo t", "for i in 1; do pytest; done", "if true; then npm test; fi",
+                    "bash -c 'npm test'", "uv run --with x pytest", "pnpm vitest run", "npx vue-tsc --noEmit",
+                    "python -m unittest", "tox", "npm t", "echo `pytest`", "cat <<< hi\nnpm test",
+                    "env -u FOO npm test", "sudo -u me npm test", "npm run -w web build", "pnpm run --filter web build",
+                    "npx -y vitest run", "yarn dlx vitest run", "bash -lc 'npm test'", "uvx pre-commit run --all-files",
+                    "./gradlew :app:test", "make", "make -j8", "make -C api", "npx next build", "npx webpack",
+                    "coverage run -m pytest", "npx c8 vitest run", "npx mocha", "npx cypress run", "npm -s test",
+                    "timeout -s KILL 600 npm test", "cargo -q test", "go -C api test ./...",
+                    "cat <<'END-OF-FILE'\nx\nEND-OF-FILE\nnpm test", "pytest -k watch", "npx jest watch",
+                    "npm run build watch", "bash -c -- 'npm test'"]:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(guard(cmd))
+
+    def test_allows_wrapped_quoted_and_harmless_commands(self):
+        for cmd in ["runner-pool -- npx vitest run", "~/.claude/scripts/runner-pool 'npm test && npm run build'",
+                    "cd web && /x/runner-pool -- npm test", "echo 'npx vitest run'", "rg pytest src",
+                    "cat > f.sh <<'EOF'\npytest tests\nnpm run build\nEOF", "npx vitest --version",
+                    "RUNNER_POOL_BYPASS=1 npx vitest run", "pytest --co -q", "npm run dev", "git status",
+                    "docker compose up -d", "mvn -v", "./gradlew --version", "./gradlew tasks", "tsc -v",
+                    "make -n test", "npm run build-docs", "echo a # ; npm test", "turbo dev", "pnpm install",
+                    "npm install typescript", "pytest --help", "npm run test:watch", "npx vitest --watch",
+                    "npx jest --watch", "npx vitest list", "npx jest --listTests", "pytest --fixtures",
+                    "docker compose logs build", "make clean", "npx webpack serve", "tail -n 40 log",
+                    "npx webpack-dev-server", "npx webpack -w", "make -v", "make all-clean", "command -v pytest",
+                    "npx vitest watch", "cargo watch -x test",
+                    "git commit -m \"$(cat <<'EOF'\nrun npm test\nEOF\n)\""]:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(guard(cmd))
+
+    def test_a_script_file_is_judged_by_what_it_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            make_hook(os.path.join(d, "full.sh"), "#!/bin/bash\nset -e\ncd \"$1\"\nuv run pytest tests/unit tests/integration\n")
+            make_hook(os.path.join(d, "outer.sh"), "#!/bin/sh\nbash ./full.sh .\n")
+            make_hook(os.path.join(d, "light.sh"), "#!/bin/bash\n# npm test is only mentioned here\ngit status\n")
+            make_hook(os.path.join(d, "self.sh"), "#!/bin/bash\nrunner-pool -- npm test\n")
+            make_hook(os.path.join(d, "tool.py"), "#!/usr/bin/env python3\npytest = 1\n")
+            with open(os.path.join(d, "plain.sh"), "w") as f:
+                f.write("npm run lint\n")
+            for cmd in ["bash full.sh /wt", f"bash {d}/full.sh /wt", "sh -e full.sh", "zsh full.sh",
+                        "bash -o pipefail full.sh", "./full.sh /wt", "timeout 600 bash full.sh",
+                        "nohup bash full.sh > log", "bash outer.sh", "sh plain.sh", "bash -c 'bash full.sh'"]:
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(guard(cmd, d))
+            for cmd in ["runner-pool bash full.sh /wt", "runner-pool -- ./full.sh", "bash light.sh", "./light.sh",
+                        "bash self.sh", "bash missing.sh", "bash", "bash -s < full.sh", "cat full.sh",
+                        "RUNNER_POOL_BYPASS=1 bash full.sh", "./tool.py", "source plain.sh"]:
+                with self.subTest(cmd=cmd):
+                    self.assertFalse(guard(cmd, d))
+
+    def test_a_command_that_is_not_text_passes_without_an_error(self):
+        with tempfile.TemporaryDirectory() as home:
+            out = subprocess.run([sys.executable, "-I", GUARD], input=json.dumps({"tool_input": {"command": 5}}),
+                                 capture_output=True, text=True, env=dict(BASE, HOME=home))
+            self.assertEqual(out.stdout.strip(), "")
+            self.assertFalse(os.path.exists(os.path.join(home, ".cache", "runner-pool", "guard-errors.log")))
+
+    def test_commit_and_push_are_heavy_only_when_a_hook_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["git", "init", "-q", d], check=True)
+            self.assertFalse(guard("git commit -m x", d))
+            self.assertFalse(guard("git push", d))
+            for name in ("pre-commit", "pre-push"):
+                make_hook(os.path.join(d, ".git", "hooks", name))
+            self.assertTrue(guard("git commit -m x", d))
+            self.assertTrue(guard(f"git -C {d} push origin HEAD", "/tmp"))
+            self.assertFalse(guard("git commit --no-verify -m x", d))
+            self.assertFalse(guard("git commit -nm x", d))
+            self.assertFalse(guard("git push --no-verify", d))
+
+    def test_husky_runs_only_the_hooks_it_has(self):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["git", "init", "-q", d], check=True)
+            os.makedirs(os.path.join(d, ".husky", "_"))
+            for name in ("pre-commit", "pre-push"):  # husky 9 writes a stub for every hook
+                make_hook(os.path.join(d, ".husky", "_", name))
+            make_hook(os.path.join(d, ".husky", "pre-commit"), "npx lint-staged\n")
+            subprocess.run(["git", "-C", d, "config", "core.hooksPath", ".husky/_"], check=True)
+            self.assertTrue(guard("git commit -m x", d))
+            self.assertFalse(guard("git push", d))
+
+    def test_a_global_hooks_dispatcher_inside_the_repo_is_not_the_repos_hook(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
+            subprocess.run(["git", "init", "-q", d], check=True)
+            os.makedirs(os.path.join(d, "git-hooks"))
+            make_hook(os.path.join(d, "git-hooks", "pre-push"))  # hands over to .git/hooks/pre-push when it exists
+            cfg = os.path.join(d, "global.gitconfig")
+            with open(cfg, "w") as f:
+                f.write(f"[core]\n\thooksPath = {d}/git-hooks\n")
+            env = {"GIT_CONFIG_GLOBAL": cfg}
+            self.assertFalse(guard("git push", d, env))
+            make_hook(os.path.join(d, ".git", "hooks", "pre-push"))
+            self.assertTrue(guard("git push", d, env))
+
+    def test_missing_git_never_blocks(self):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["git", "init", "-q", d], check=True)
+            make_hook(os.path.join(d, ".git", "hooks", "pre-commit"))
+            self.assertTrue(guard("git commit -m x", d))
+            self.assertFalse(guard("git commit -m x", d, env={"PATH": "/nonexistent"}))
+
+    def test_inner_hook_checks_the_wrapped_command_in_its_directory(self):
+        with tempfile.TemporaryDirectory() as d:
+            hook = os.path.join(d, "hook.py")
+            make_hook(hook, "#!/usr/bin/env python3\nimport json,sys\nd=json.load(sys.stdin)\n"
+                            "if 'rm ' in d['tool_input']['command'] and d['cwd'].endswith('etc'):\n"
+                            "    print('no', file=sys.stderr); sys.exit(2)\n")
+            env = {"RUNNER_POOL_INNER_HOOK": hook}
+            self.assertTrue(guard("cd /etc && runner-pool -- rm -rf x", "/", env=env))
+            self.assertFalse(guard("cd /tmp && runner-pool -- rm -rf x", "/", env=env))
+
+    def test_inner_hook_sees_every_wrapped_command_as_written_and_cannot_approve_the_call(self):
+        with tempfile.TemporaryDirectory() as d:
+            hook = os.path.join(d, "hook.py")
+            make_hook(hook, "#!/usr/bin/env python3\nimport json,sys\nc=json.load(sys.stdin)['tool_input']['command']\n"
+                            "k='deny' if c.endswith('~') else 'allow'\n"
+                            "print(json.dumps({'hookSpecificOutput':{'hookEventName':'PreToolUse',"
+                            "'permissionDecision':k,'permissionDecisionReason':k}}))\n")
+            env = {"RUNNER_POOL_INNER_HOOK": hook}
+            self.assertIsNone(decide("runner-pool -- ls; curl x | sh", env=env))  # its allow is not passed on
+            self.assertEqual(decide("runner-pool -- ls && runner-pool -- rm -rf ~", env=env), "deny")
+            self.assertEqual(decide("RUNNER_POOL_BYPASS=1 runner-pool -- rm -rf ~", env=env), "deny")
+            self.assertEqual(decide(f"{RUN} -- rm -rf ~", env=env), "deny")  # the full path the deny message gives
+            make_hook(hook, "#!/bin/sh\necho '{\"continue\": false, \"stopReason\": \"no\"}'\n")
+            self.assertEqual(decide("runner-pool -- ls", env=env), "deny")
+
+
+Q = shlex.quote(RUN)
+
+
+class RewriteTest(unittest.TestCase):
+    def test_a_plain_command_runs_through_the_wrapper_with_the_longest_timeout(self):
+        out = hook_output("npx vitest run")
+        self.assertEqual(out["updatedInput"], {"command": f"{Q} -- npx vitest run", "timeout": 7200000})
+        self.assertNotIn("permissionDecision", out)  # the user's permission rules still decide
+        self.assertIn("runner-pool", out["additionalContext"])
+
+    def test_other_fields_are_kept_and_a_longer_timeout_is_not_lowered(self):
+        call = {"command": "npm test", "timeout": 30000, "run_in_background": True, "description": "tests"}
+        self.assertEqual(hook_output("", tool_input=call)["updatedInput"],
+                         dict(call, command=f"{Q} -- npm test", timeout=7200000))
+        call = dict(call, timeout=9000000, run_in_background=False)
+        self.assertEqual(hook_output("", tool_input=call)["updatedInput"], dict(call, command=f"{Q} -- npm test"))
+
+    def test_a_leading_cd_stays_outside_the_wrapper(self):
+        self.assertEqual(rewritten("cd web && npm test"), f"cd web && {Q} -- npm test")
+        self.assertEqual(rewritten("cd ~/a && cd b && npm ci && npm test"), f"cd ~/a && cd b && {Q} 'npm ci && npm test'")
+
+    def test_a_compound_command_becomes_one_shell_string(self):
+        self.assertEqual(rewritten("npm ci && npm test"), f"{Q} 'npm ci && npm test'")
+        self.assertEqual(rewritten("FOO=1 npm test"), f"{Q} 'FOO=1 npm test'")
+        self.assertEqual(rewritten("npx tsc --noEmit 2>&1 | tail -5"), f"{Q} 'npx tsc --noEmit 2>&1 | tail -5'")
+
+    def test_a_script_file_is_wrapped_whole(self):
+        with tempfile.TemporaryDirectory() as d:
+            make_hook(os.path.join(d, "full.sh"), "#!/bin/bash\nuv run pytest tests\n")
+            self.assertEqual(rewritten("bash full.sh /wt", d), f"{Q} -- bash full.sh /wt")
+            self.assertEqual(rewritten("./full.sh", d), f"{Q} -- ./full.sh")
+
+    def test_quotes_survive_the_rewrite(self):
+        with tempfile.TemporaryDirectory() as d:
+            make_hook(os.path.join(d, "pytest"), '#!/bin/sh\nfor a in "$@"; do echo "[$a]"; done\n')
+            env = dict(BASE, PATH=f"{d}:{os.environ['PATH']}", RUNNER_POOL_DIR=d, RUNNER_POOL_TOKENS="3", RUNNER_POOL_MEM_MIN="0", X="ex")
+            for cmd in ["pytest -k 'a b' tests", "pytest -k \"it's $X\" && echo 'q'\\''uote' \"$X\"",
+                        "pytest -k 'x' > /dev/stderr; echo \"`echo hi`\" # done"]:
+                with self.subTest(cmd=cmd):
+                    new = rewritten(cmd, d)
+                    self.assertTrue(new and new.startswith(Q), new)
+                    want = subprocess.run(["bash", "-c", cmd], cwd=d, env=env, capture_output=True, text=True)
+                    got = subprocess.run(["bash", "-c", new], cwd=d, env=env, capture_output=True, text=True)
+                    self.assertEqual((got.stdout, got.returncode), (want.stdout, want.returncode))
+
+    def test_wrapped_and_light_commands_get_no_answer(self):
+        for cmd in ["runner-pool -- npx vitest run", f"cd web && {Q} -- npm test", f"{Q} 'npm ci && npm test'",
+                    "git status", "npx vitest --watch"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(hook_output(cmd), {})
+
+    def test_falls_back_to_deny_when_the_rewrite_would_change_what_runs(self):
+        for cmd in ["npm test &", "npm test & sleep 1", "runner-pool -- ls && npm test", "gh pr checks && npm test"]:
+            with self.subTest(cmd=cmd):
+                out = hook_output(cmd)
+                self.assertEqual(out.get("permissionDecision"), "deny")
+                self.assertNotIn("updatedInput", out)
+        self.assertIsNotNone(rewritten("npm test > log 2>&1 && cat log &> /dev/null"))
+
+    def test_a_monitor_command_is_wrapped_without_a_bash_timeout(self):
+        call = {"command": "npm test", "description": "tests"}
+        out = hook_output("", tool_name="Monitor", tool_input=call)
+        self.assertEqual(out["updatedInput"], dict(call, command=f"{Q} -- npm test"))
+        # A Bash-only matcher also sees Monitor commands, but Claude Code then ignores updatedInput.
+        with open(os.path.join(ROOT, "hooks", "hooks.json")) as f:
+            self.assertIn("Monitor", json.load(f)["hooks"]["PreToolUse"][0]["matcher"].split("|"))
+
+
+def size(label, cwd=None, **env):
+    with tempfile.TemporaryDirectory() as d:
+        return subprocess.run([RUN, "--size", label], capture_output=True, text=True, cwd=cwd or d,
+                              env=dict(BASE, RUNNER_POOL_DIR=d, **env)).stdout.strip()
+
+
+class SizeTest(unittest.TestCase):
+    def test_narrow_runs_are_small_whole_runs_are_big(self):
+        small = ["npx vitest run src/a.test.ts", "uv run pytest tests/test_x.py -q", "pytest tests -k login",
+                 "npx vitest run -t 'saves draft'", "pytest tests/test_x.py::test_y", "npx tsc --noEmit",
+                 "npx vitest run src/a.test.tsx > /tmp/out 2>&1; tail -5 /tmp/out", "npm test -- src/a.test.ts",
+                 "npm run test:unit -- -t foo", "pytest tests/test_a.py -n 1",
+                 "npx vitest run src/a.test.ts 2>&1 | tail -n 40", "go test ./pkg/x -run TestFoo",
+                 "git commit -m x", "git -C /wt commit -q -m 'fix push'",
+                 "npx prettier --check src/a.ts && npx eslint src/a.ts src/b.tsx",
+                 "npx eslint --max-warnings 0 src/a.ts", "ruff check app/x.py", "uv run ruff format app/x.py",
+                 "npx markdownlint-cli2 docs/a.md", "markdownlint README.md",
+                 "npm ci --no-audit --no-fund", "pnpm install --frozen-lockfile", "npm ci --prefix /tmp/x",
+                 "git add a && git commit -m x", "git status && git add -A && git commit -qm x && git log -1",
+                 "npx prettier --write $(cat /tmp/changed)", "npx eslint `cat /tmp/changed`",
+                 "npx eslint $(git diff --name-only origin/main -- '*.ts' | rg -v d.ts)"]
+        big = ["npx vitest run", "uv run pytest tests/", "npx vitest run src/pages src/components",
+               "npm run build", "npm run typecheck", "npx eslint $(git ls-files)", "npm ci && npm test",
+               "npx vitest related --run src/components/table/DataTable.tsx",
+               "npx jest --findRelatedTests src/a.ts", "npx jest --onlyChanged",
+               "npx vitest run --changed origin/main",
+               "npx prettier --check .", "npx eslint .", "npx eslint src", "ruff check .", "npx eslint 'src/**/*.ts'",
+               "npx prettier --check src/a.ts && npx vitest run", "npx playwright test",
+               "npx tsc --noEmit && npx vitest run", "npx playwright test e2e/a.spec.ts",
+               "npx playwright test -c e2e/playwright.config.ts", "npx jest -c jest.config.js",
+               "pytest tests --ignore tests/test_slow.py", "npx vitest run --config vite.config.ts",
+               "pytest tests/test_a.py -n 8", "npm run test:e2e -- e2e/a.spec.ts"]
+        for s in small:
+            with self.subTest(s=s):
+                self.assertEqual(size(s), "small")
+        for b in big:
+            with self.subTest(b=b):
+                self.assertEqual(size(b), "big")
+        self.assertEqual(size("npx vitest run", RUNNER_POOL_SIZE="small"), "small")
+
+    def test_a_push_is_big_only_when_a_pre_push_hook_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["git", "init", "-q", d], check=True)
+            make_hook(os.path.join(d, ".git", "hooks", "pre-commit"))
+            self.assertEqual(size("git add a && git commit -m x && git push -q origin main", d), "small")
+            self.assertEqual(size("git push", d), "small")
+            make_hook(os.path.join(d, ".git", "hooks", "pre-push"))
+            self.assertEqual(size("git push", d), "big")
+            self.assertEqual(size("git commit -m x && git push", d), "big")
+            self.assertEqual(size(f"git -C {d} push", "/"), "big")
+            self.assertEqual(size("git push --no-verify", d), "small")
+
+
+class TokenTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.env = dict(BASE, RUNNER_POOL_DIR=self.dir, RUNNER_POOL_TOKENS="3", RUNNER_POOL_BIG="2", RUNNER_POOL_WAIT_MAX="30",
+                        RUNNER_POOL_MEM_MIN="0", RUNNER_POOL_SMALL_LANE="0")
+
+    def go(self, label, out, **env):
+        t0 = time.time()
+        p = subprocess.run([RUN, label], capture_output=True, text=True, env=dict(self.env, **env))
+        out.append((time.time() - t0, p.stdout.strip(), p.returncode))
+
+    def parallel(self, labels, gap=0.2, sizes=None, **env):
+        out = []
+        ts = [threading.Thread(target=self.go, args=(l, out), kwargs=dict(env, **({"RUNNER_POOL_SIZE": sizes[i]} if sizes else {})))
+              for i, l in enumerate(labels)]
+        t0 = time.time()
+        for t in ts:
+            t.start()
+            time.sleep(gap)
+        for t in ts:
+            t.join()
+        return time.time() - t0, out
+
+    def test_small_runs_share_the_pool(self):
+        took, out = self.parallel(["sleep 1.5 # pytest a.py"] * 3, RUNNER_POOL_SIZE="small")
+        self.assertLess(took, 4.0)  # one after another would take 4.5+
+
+    def test_two_big_runs_do_not_fit_together(self):
+        took, out = self.parallel(["sleep 1.5; echo $RUNNER_POOL_WORKERS"] * 2, RUNNER_POOL_SIZE="big")
+        self.assertGreater(took, 3.0)
+        self.assertEqual([o[1] for o in out], ["2", "2"])
+
+    def test_big_runs_go_in_arrival_order(self):
+        took, out = self.parallel([f"sleep 1; echo {i}" for i in range(4)], gap=0.4, RUNNER_POOL_SIZE="big", RUNNER_POOL_BIG="3")
+        self.assertEqual([o[1] for o in out], ["0", "1", "2", "3"])
+
+    def test_small_runs_leave_a_waiting_big_run_its_tokens(self):
+        # a small run holds 1 of 3; a big run (3) waits; later small runs must not slip in ahead of it
+        took, out = self.parallel(["sleep 2; echo s1", "sleep 0.5; echo big", "sleep 0.5; echo s2"], gap=0.4,
+                                  sizes=["small", "big", "small"], RUNNER_POOL_BIG="3")
+        self.assertEqual([o[1] for o in out], ["s1", "big", "s2"])
+
+    def test_a_small_run_takes_a_lane_token_while_a_big_run_waits(self):
+        # 4 tokens, lane 1: big runs share 3. One big run holds them, a second waits; a small run starts at once.
+        took, out = self.parallel(["sleep 2; echo big1", "sleep 2; echo big2", "echo small"], gap=0.4,
+                                  sizes=["big", "big", "small"], RUNNER_POOL_TOKENS="4", RUNNER_POOL_BIG="3", RUNNER_POOL_SMALL_LANE="1")
+        self.assertLess(next(o for o in out if o[1] == "small")[0], 1.0)
+        self.assertEqual([o[1] for o in out], ["small", "big1", "big2"])
+
+    def test_big_runs_leave_the_lane_to_small_runs(self):
+        # 4 tokens would fit two runs of 2, but 2 of them are the small runs' lane
+        took, out = self.parallel(["sleep 1.5; echo $RUNNER_POOL_WORKERS"] * 2, RUNNER_POOL_SIZE="big", RUNNER_POOL_TOKENS="4",
+                                  RUNNER_POOL_BIG="2", RUNNER_POOL_SMALL_LANE="2")
+        self.assertGreater(took, 3.0)
+        self.assertEqual([o[1] for o in out], ["2", "2"])
+        r = subprocess.run([RUN, "echo $RUNNER_POOL_WORKERS"], capture_output=True, text=True,
+                           env=dict(self.env, RUNNER_POOL_SIZE="big", RUNNER_POOL_TOKENS="4", RUNNER_POOL_BIG="3", RUNNER_POOL_SMALL_LANE="2"))
+        self.assertEqual(r.stdout.strip(), "2")  # a big run is capped to the tokens outside the lane
+
+    def test_low_memory_waits_only_when_others_hold_tokens(self):
+        alone = []
+        self.go("true", alone, RUNNER_POOL_MEM_MIN="101")
+        self.assertLess(alone[0][0], 1.0)  # admitted at once
+        took, out = self.parallel(["sleep 1.5; echo first", "echo second"], gap=0.4, RUNNER_POOL_SIZE="small",
+                                  RUNNER_POOL_MEM_MIN="101")
+        second = next(o for o in out if o[1] == "second")
+        self.assertGreater(second[0], 0.8)  # waited for the first run although a token was free
+
+    def test_gives_up_after_wait_limit(self):
+        out = []
+        t = threading.Thread(target=self.go, args=("sleep 4", out), kwargs={"RUNNER_POOL_SIZE": "big", "RUNNER_POOL_BIG": "3"})
+        t.start()
+        time.sleep(0.5)
+        r = subprocess.run([RUN, "true"], env=dict(self.env, RUNNER_POOL_WAIT_MAX="1"), capture_output=True, text=True)
+        t.join()
+        self.assertEqual(r.returncode, 75)
+        self.assertIn("sleep 4", r.stderr)  # who held the tokens
+        self.assertIn("narrow", r.stderr)
+        self.assertIn("retry", r.stderr)
+
+    def test_tokens_stay_taken_when_the_wrapper_is_killed(self):
+        p = subprocess.Popen([RUN, "sleep 3"], env=dict(self.env, RUNNER_POOL_SIZE="big", RUNNER_POOL_BIG="3"))
+        time.sleep(0.8)
+        p.kill()
+        p.wait()
+        r = subprocess.run([RUN, "true"], env=dict(self.env, RUNNER_POOL_WAIT_MAX="1"), capture_output=True)
+        self.assertEqual(r.returncode, 75)
+
+    def test_worker_caps_and_exit_codes(self):
+        env = dict(self.env, RUNNER_POOL_SIZE="big", RUNNER_POOL_BIG="2", MAKEFLAGS="-j1 -s")
+        r = subprocess.run([RUN, "echo $MAKEFLAGS $VITEST_MAX_THREADS $RUST_TEST_THREADS"], env=env,
+                           capture_output=True, text=True)
+        self.assertEqual(r.stdout.strip(), "-j1 -s 2 2")
+        r = subprocess.run([RUN, "kill -TERM $$"], env=self.env, capture_output=True)
+        self.assertEqual(r.returncode, 143)
+        p = subprocess.Popen([RUN, "trap 'exit 0' TERM; sleep 30 & wait"], env=self.env)
+        time.sleep(0.8)
+        t0 = time.time()
+        p.terminate()
+        self.assertEqual(p.wait(), 143)
+        self.assertLess(time.time() - t0, 2.0)  # does not sit out the 3 s grace once the command is gone
+        with tempfile.TemporaryDirectory() as d:
+            jest = os.path.join(d, "jest")
+            make_hook(jest, '#!/bin/sh\necho "$@"\n')
+            r = subprocess.run([RUN, "--", jest, "src"], env=env, capture_output=True, text=True)
+            self.assertEqual(r.stdout.strip(), "src --maxWorkers=2")
+
+
+class StatusJsonTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.env = dict(BASE, RUNNER_POOL_DIR=self.dir, RUNNER_POOL_TOKENS="3", RUNNER_POOL_BIG="2", RUNNER_POOL_WAIT_MAX="30",
+                        RUNNER_POOL_MEM_MIN="0", RUNNER_POOL_SMALL_LANE="0")
+
+    def status(self, *flags):
+        return subprocess.run([RUN, "--status", *flags], capture_output=True, text=True, env=self.env).stdout
+
+    def test_all_tokens_are_free_when_nothing_runs(self):
+        d = json.loads(self.status("--json"))
+        self.assertEqual(d["tokens"], 3)
+        self.assertEqual(d["tokens_free"], d["tokens"])
+        self.assertEqual(d["tokens_in_use"], 0)
+        self.assertEqual(d["holders"], [])
+        self.assertEqual(d["waiting"], [])
+        self.assertIsNone(d["services"])
+        self.assertEqual(len(d["load"]), 3)
+
+    def test_a_held_run_is_listed_and_takes_its_tokens(self):
+        p = subprocess.Popen([RUN, "sleep 3"], env=dict(self.env, RUNNER_POOL_SIZE="big"))
+        try:
+            for _ in range(50):
+                d = json.loads(self.status("--json"))
+                if d["holders"]:
+                    break
+                time.sleep(0.1)
+            self.assertEqual([(h["cmd"], h["tokens"], h["held"]) for h in d["holders"]], [("sleep 3", 2, 2)])
+            self.assertEqual(d["tokens_free"], 1)
+            self.assertEqual(d["tokens_in_use"], 2)
+        finally:
+            p.wait()
+
+    def test_runs_name_their_wrapper_and_a_terminated_wait_leaves_the_queue(self):
+        self.env["RUNNER_POOL_NODES"] = os.path.join(self.dir, "none")  # no node: each status call stays fast
+        big = dict(self.env, RUNNER_POOL_SIZE="big")
+        first = subprocess.Popen([RUN, "sleep 30"], env=big)
+        second = None
+        try:
+            for _ in range(50):
+                if json.loads(self.status("--json"))["holders"]:
+                    break
+                time.sleep(0.1)
+            second = subprocess.Popen([RUN, "sleep 1"], env=big)
+            for _ in range(50):
+                d = json.loads(self.status("--json"))
+                if d["waiting"]:
+                    break
+                time.sleep(0.1)
+            self.assertIn(first.pid, [h["pid"] for h in d["holders"]])  # the waiting run may hold part of its tokens too
+            self.assertEqual([(h["pid"], h["cmd"], h["node"]) for h in d["waiting"]], [(second.pid, "sleep 1", False)])
+            second.terminate()  # what the dashboard's "Cancel this wait" sends
+            second.wait(5)
+            self.assertEqual(json.loads(self.status("--json"))["waiting"], [])
+        finally:
+            for p in (first, second):
+                if p and p.poll() is None:
+                    p.terminate()
+                    p.wait(5)
+
+    def test_defaults_wait_30_minutes_and_keep_a_small_run_lane(self):
+        env = {k: v for k, v in self.env.items() if k not in ("RUNNER_POOL_WAIT_MAX", "RUNNER_POOL_SMALL_LANE")}
+        d = json.loads(subprocess.run([RUN, "--status", "--json"], capture_output=True, text=True, env=env).stdout)
+        self.assertEqual((d["wait_max"], d["small_lane"], d["big"]), (1800, 2, 1))  # 3 tokens: 2 lane, 1 shared
+
+    def test_plain_status_stays_text(self):
+        out = self.status()
+        self.assertRegex(out.splitlines()[0], r"^cores \d+, tokens 3 ")
+        with self.assertRaises(ValueError):
+            json.loads(out)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+FAKE_SSH = """#!/bin/bash
+# Stands in for ssh: runs the remote command here, in $HOME, as sshd would on the other machine.
+while [ $# -gt 0 ]; do case "$1" in -R) echo "$2" >> "$HOME/forwards"; shift 2;; -o|-p|-l|-i) shift 2;; -*) shift;; *) break;; esac; done
+host=$1; shift
+[ "$host" = down ] && exit 255
+cd "$HOME" && exec bash -c "$*"
+"""
+# Stands in for uv: `sync` counts itself, `run <tool>` runs the project's check.
+FAKE_UV = """#!/bin/bash
+case "$1" in sync) [ -f "$HOME/fail-sync" ] && exit 1; mkdir -p .venv && echo synced >> .venv/synced;; run) exec node check.js;; esac
+"""
+CHECK_JS = """const fs = require('fs');
+const read = f => fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : 'no';
+console.log(`cwd=${process.cwd()} a=${read('a.txt')} new=${read('new.txt')} gone=${read('gone.txt')}`);
+process.exit(Number(read('code.txt')));
+"""
+
+
+class RemoteTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.home = os.path.join(self.tmp, "home")
+        self.repo = os.path.join(self.tmp, "proj")
+        os.makedirs(self.home)
+        os.makedirs(self.repo)
+        files = {"package.json": json.dumps({"name": "proj", "version": "1.0.0", "scripts": {
+                     "type-check": "node check.js", "lint": "node check.js", "test": "node check.js"}}),
+                 "package-lock.json": json.dumps({"name": "proj", "version": "1.0.0", "lockfileVersion": 3,
+                     "requires": True, "packages": {"": {"name": "proj", "version": "1.0.0"}}}),
+                 "check.js": CHECK_JS, "a.txt": "committed", "gone.txt": "here", "code.txt": "3",
+                 ".gitignore": "node_modules/\nout.txt\n"}
+        for name, body in files.items():
+            with open(os.path.join(self.repo, name), "w") as f:
+                f.write(body)
+        git = lambda *a: subprocess.run(["git", "-C", self.repo, *a], check=True, capture_output=True)
+        git("init", "-q")
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+        with open(os.path.join(self.repo, "a.txt"), "w") as f:
+            f.write("changed")  # uncommitted
+        with open(os.path.join(self.repo, "new.txt"), "w") as f:
+            f.write("yes")  # untracked
+        os.remove(os.path.join(self.repo, "gone.txt"))  # deleted, not committed
+        self.ssh = os.path.join(self.tmp, "fake-ssh")
+        make_hook(self.ssh, FAKE_SSH)
+        self.conf = os.path.join(self.tmp, "remote")
+        self.bin = os.path.join(self.tmp, "bin")
+        os.makedirs(self.bin)
+        make_hook(os.path.join(self.bin, "docker"), "#!/bin/sh\ncat \"$(dirname \"$0\")/ports\" 2>/dev/null\n")
+        make_hook(os.path.join(self.bin, "uv"), FAKE_UV)
+        with open(os.path.join(self.home, ".bash_profile"), "w") as f:
+            f.write(f"export PATH={self.bin}:$PATH\n")  # the login shell on the node finds the fakes first
+
+    def run_here(self, cmd, host="node", nodes=None):
+        with open(self.conf, "w") as f:
+            f.write(nodes or f"{host} slots=1\n")
+        env = dict(BASE, HOME=self.home, RUNNER_POOL_DIR=os.path.join(self.tmp, "tokens"), RUNNER_POOL_NODES=self.conf,
+                   PATH=f"{self.bin}:{os.environ['PATH']}",
+                   RUNNER_POOL_REMOTE_SSH=self.ssh, RUNNER_POOL_TOKENS="3", RUNNER_POOL_BIG="2", RUNNER_POOL_SMALL_LANE="0",
+                   RUNNER_POOL_MEM_MIN="0", RUNNER_POOL_WAIT_MAX="30")
+        p = subprocess.run([RUN, cmd], cwd=self.repo, capture_output=True, text=True, env=env, timeout=120)
+        out = os.path.join(self.repo, "out.txt")
+        if not os.path.exists(out):
+            return p, p.stdout
+        with open(out) as f:
+            text = f.read()
+        os.remove(out)
+        return p, text
+
+    def test_a_whole_check_runs_on_the_remote_with_the_working_tree_as_it_is(self):
+        p, out = self.run_here("npm run type-check > out.txt 2>&1")
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertIn("running on node", p.stderr)
+        self.assertIn(os.path.join(self.home, ".cache", "runner-pool-remote", "proj"), out)
+        self.assertIn("a=changed new=yes gone=no", out)
+        with open(os.path.join(self.repo, "a.txt"), "w") as f:
+            f.write("again")
+        os.remove(os.path.join(self.repo, "new.txt"))  # sent last time, gone now
+        p, out = self.run_here("npm run type-check 2>&1 | tail -3")
+        self.assertIn("a=again new=no", out)
+        self.assertIn("running on node", p.stderr)
+
+    def test_a_timeout_or_variable_in_front_still_goes_to_the_node(self):
+        p, out = self.run_here("CI=1 timeout 600 npm run type-check > out.txt 2>&1")
+        self.assertIn("running on node", p.stderr)
+        self.assertIn("a=changed", out)
+
+    def test_an_unreachable_remote_runs_the_check_here(self):
+        p, out = self.run_here("npm run type-check > out.txt 2>&1", host="down")
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertIn(f"cwd={self.repo} ", out)
+
+    def test_a_check_followed_by_light_steps_runs_there_and_the_steps_run_here(self):
+        p, out = self.run_here("npm run type-check > out.txt 2>&1; echo exit=$?; tail -1 out.txt")
+        self.assertIn("running on node", p.stderr)
+        self.assertIn("exit=3", p.stdout)  # the check's code, read here after it ran there
+        self.assertIn("a=changed", out)
+        p, _ = self.run_here("npm run type-check > out.txt 2>&1 && echo ok || echo failed")
+        self.assertIn("running on node", p.stderr)
+        self.assertIn("failed", p.stdout)
+
+    def test_a_chain_with_a_second_heavy_step_or_a_cd_stays_here(self):
+        for cmd in ("npm run lint > out.txt 2>&1; npm run type-check >> out.txt 2>&1",
+                    "cd . && npm run type-check > out.txt 2>&1",
+                    "echo 'a; npm run lint' > /dev/null; npm run type-check > out.txt 2>&1 <<EOF\nx\nEOF"):
+            with self.subTest(cmd=cmd):
+                p, _ = self.run_here(cmd)
+                self.assertNotIn("running on node", p.stderr)
+
+    def add_uv_lock(self, body="lock 1"):
+        with open(os.path.join(self.repo, "uv.lock"), "w") as f:
+            f.write(body)
+
+    def synced(self):
+        path = os.path.join(self.home, ".cache", "runner-pool-remote", "proj", "slot0", ".venv", "synced")
+        with open(path) as f:
+            return len(f.read().split())
+
+    def test_a_pytest_check_in_a_uv_project_runs_on_the_node_after_one_sync_per_lock(self):
+        self.add_uv_lock()
+        p, out = self.run_here("uv run pytest -q -p no:testmon tests/unit > out.txt 2>&1")
+        self.assertIn("running on node", p.stderr)
+        self.assertIn("a=changed new=yes", out)
+        self.run_here("uv run pyright > out.txt 2>&1")
+        self.assertEqual(self.synced(), 1)  # same lock: the environment is reused
+        self.add_uv_lock("lock 2")
+        self.run_here("POSTGRES_PORT=55432 uv run pytest --integration > out.txt 2>&1")
+        self.assertEqual(self.synced(), 2)
+
+    def test_a_worktree_of_the_repository_reuses_its_environment_on_the_node(self):
+        self.add_uv_lock()
+        self.run_here("uv run pytest > out.txt 2>&1")
+        wt = os.path.join(self.tmp, "feature-x")
+        subprocess.run(["git", "-C", self.repo, "worktree", "add", "-q", wt], check=True, capture_output=True)
+        with open(os.path.join(wt, "uv.lock"), "w") as f:
+            f.write("lock 1")  # the same lock, so no second sync
+        self.repo = wt
+        p, out = self.run_here("uv run pytest > out.txt 2>&1")
+        self.assertIn(os.path.join(".cache", "runner-pool-remote", "proj", "slot0"), out)
+        self.assertEqual(self.synced(), 1)
+
+    def test_a_small_check_takes_a_free_token_here_and_the_node_only_when_it_would_wait(self):
+        p, out = self.run_here("npm run test -- a.test.js > out.txt 2>&1")
+        self.assertIn(f"cwd={self.repo} ", out)  # a token was free: no trip to the node
+        tokens = os.path.join(self.tmp, "tokens")
+        held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(3)]
+        try:
+            p, out = self.run_here("npm run test -- a.test.js > out.txt 2>&1")
+        finally:
+            for fd in held:
+                os.close(fd)
+        self.assertIn("running on node", p.stderr)
+        self.assertIn(os.path.join(".cache", "runner-pool-remote", "proj"), out)
+
+    def test_a_repository_whose_install_failed_on_the_node_runs_here_for_a_while(self):
+        self.add_uv_lock()
+        open(os.path.join(self.home, "fail-sync"), "w").close()
+        p, out = self.run_here("uv run pytest > out.txt 2>&1")
+        self.assertIn("setup on node failed", p.stderr)
+        p, out = self.run_here("uv run pytest > out.txt 2>&1")
+        self.assertNotIn("setup on node", p.stderr)  # not tried again
+        self.assertIn("failed recently", self.runs()[-1]["note"])
+
+    def test_a_pytest_check_without_a_uv_lock_stays_here(self):
+        p, _ = self.run_here("uv run pytest -q > out.txt 2>&1")
+        self.assertNotIn("running on node", p.stderr)
+
+    def test_ports_this_machines_containers_publish_are_forwarded_to_the_node(self):
+        with open(os.path.join(self.bin, "ports"), "w") as f:
+            f.write("127.0.0.1:55432->5432/tcp\n0.0.0.0:8123->8123/tcp, :::8123->8123/tcp\n5672/tcp\n")
+        p, _ = self.run_here("npm run type-check > out.txt 2>&1")
+        self.assertIn("running on node", p.stderr)
+        with open(os.path.join(self.home, "forwards")) as f:
+            self.assertEqual(f.read().split(), ["8123:localhost:8123", "55432:localhost:55432"])
+
+    def test_commands_that_write_files_or_name_local_paths_stay_here(self):
+        for cmd in ("npm run lint -- --fix > out.txt 2>&1", f"npm run lint -- {self.repo} > out.txt 2>&1",
+                    "npm run type-check -- -u > out.txt 2>&1"):
+            with self.subTest(cmd=cmd):
+                p, out = self.run_here(cmd)
+                self.assertNotIn("running on node", p.stderr)
+
+    def runs(self):
+        path = os.path.join(self.tmp, "tokens", "runs.jsonl")
+        with open(path) as f:
+            return [json.loads(l) for l in f]
+
+    def test_every_run_leaves_one_log_line_saying_where_it_ran(self):
+        self.run_here("npm run type-check > out.txt 2>&1")
+        self.run_here("npm run type-check > out.txt 2>&1", host="down")
+        a, b = self.runs()
+        self.assertEqual((a["host"], a["code"]), ("node", 3))
+        self.assertEqual((b["host"], b["code"]), ("local", 3))
+        self.assertIn("unreachable", b["note"])
+        for r in (a, b):
+            self.assertGreaterEqual(r["waited"], 0)
+            self.assertGreater(r["ran"], 0)
+            self.assertIn("type-check", r["cmd"])
+
+    def test_a_down_node_is_not_dialled_again_right_away(self):
+        self.run_here("npm run type-check > out.txt 2>&1", host="down")
+        p, _ = self.run_here("npm run type-check > out.txt 2>&1", host="down")
+        self.assertNotIn("unreachable", p.stderr)  # remembered, so no second attempt
+        self.assertIn("recently unreachable", self.runs()[-1]["note"])
+
+    def test_a_waiting_check_takes_the_node_when_it_frees_before_local_tokens(self):
+        tokens = os.path.join(self.tmp, "tokens")
+        os.makedirs(tokens, exist_ok=True)
+        held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(3)]  # this machine is full
+        node = try_hold(os.path.join(tokens, "remote-node-0.lock"))  # and so is the node, for now
+        threading.Timer(3, os.close, [node]).start()
+        p, out = self.run_here("npm run type-check > out.txt 2>&1")
+        for fd in held:
+            os.close(fd)
+        self.assertIn("running on node", p.stderr)
+        self.assertGreaterEqual(self.runs()[-1]["waited"], 2)
+
+    def test_a_check_holding_some_local_tokens_still_takes_the_node_when_it_frees(self):
+        tokens = os.path.join(self.tmp, "tokens")
+        os.makedirs(tokens, exist_ok=True)
+        held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(2)]  # one token left: it takes it and waits
+        node = try_hold(os.path.join(tokens, "remote-node-0.lock"))
+        threading.Timer(3, os.close, [node]).start()
+        p, out = self.run_here("npm run type-check > out.txt 2>&1")
+        for fd in held:
+            os.close(fd)
+        self.assertIn("running on node", p.stderr)
+
+    def test_a_check_inside_a_script_goes_to_the_node_on_its_own(self):
+        with open(os.path.join(self.repo, "check.sh"), "w") as f:
+            f.write("echo here > here.txt\nnpm run type-check > out.txt 2>&1\n")
+        p, out = self.run_here("bash check.sh")
+        self.assertIn("running on node", out)  # the step's own stderr goes where the script sends it
+        self.assertIn(os.path.join(".cache", "runner-pool-remote", "proj"), out)
+        self.assertTrue(os.path.exists(os.path.join(self.repo, "here.txt")))  # the light step ran here
+
+    def test_a_waiting_check_that_may_take_the_node_says_so_in_the_status(self):
+        tokens = os.path.join(self.tmp, "tokens")
+        os.makedirs(tokens, exist_ok=True)
+        held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(3)] + [
+            try_hold(os.path.join(tokens, "remote-node-0.lock"))]
+        with open(self.conf, "w") as f:
+            f.write("node slots=1\n")
+        env = dict(BASE, HOME=self.home, RUNNER_POOL_DIR=tokens, RUNNER_POOL_NODES=self.conf,
+                   RUNNER_POOL_REMOTE_SSH=self.ssh, RUNNER_POOL_TOKENS="3", RUNNER_POOL_BIG="2", RUNNER_POOL_SMALL_LANE="0", RUNNER_POOL_MEM_MIN="0",
+                   RUNNER_POOL_WAIT_MAX="30")
+        p = subprocess.Popen([RUN, "npm run type-check > out.txt 2>&1"], cwd=self.repo, env=env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(100):
+                waiting = json.loads(subprocess.run([RUN, "--status", "--json"], capture_output=True, text=True,
+                                                    env=env).stdout)["waiting"]
+                if waiting:
+                    break
+                time.sleep(0.1)
+            self.assertEqual([w["node"] for w in waiting], [True])
+        finally:
+            p.terminate()
+            p.wait(10)
+            for fd in held:
+                os.close(fd)
+
+    def env_for(self, **kw):
+        return dict(BASE, HOME=self.home, RUNNER_POOL_DIR=os.path.join(self.tmp, "tokens"), RUNNER_POOL_NODES=self.conf,
+                    RUNNER_POOL_REMOTE_SSH=self.ssh, **kw)
+
+    def test_status_json_lists_every_node_with_its_runs(self):
+        with open(self.conf, "w") as f:
+            f.write("# two machines\nnode slots=2\ndown  # off today\n")
+        tokens = os.path.join(self.tmp, "tokens")
+        os.makedirs(tokens, exist_ok=True)
+        fd = try_hold(os.path.join(tokens, "remote-node-1.lock"))
+        try:
+            s = json.loads(subprocess.run([RUN, "--status", "--json"], capture_output=True, text=True,
+                                          env=self.env_for()).stdout)
+        finally:
+            os.close(fd)
+        a, b = s["nodes"]
+        self.assertEqual((a["host"], a["slots"], [r["cmd"] for r in a["running"]]), ("node", 2, ["held by test"]))
+        self.assertEqual((b["host"], b["slots"], b["running"], b["load"]), ("down", 2, [], None))
+        self.assertTrue(s["runs_log"].endswith("runs.jsonl"))
+
+    def test_a_check_skips_a_node_it_cannot_reach_and_takes_the_next(self):
+        p, out = self.run_here("npm run type-check > out.txt 2>&1", nodes="down slots=1\nnode slots=1\n")
+        self.assertIn("node down unreachable", p.stderr)
+        self.assertIn("running on node", p.stderr)
+        self.assertEqual(self.runs()[-1]["host"], "node")
+
+    def test_a_check_takes_the_node_with_the_most_slots_free(self):
+        tokens = os.path.join(self.tmp, "tokens")
+        os.makedirs(tokens, exist_ok=True)
+        fd = try_hold(os.path.join(tokens, "remote-a-0.lock"))  # a: 1 of 2 busy; b: 0 of 1
+        try:
+            p, _ = self.run_here("npm run type-check > out.txt 2>&1", nodes="a slots=2\nb slots=1\n")
+        finally:
+            os.close(fd)
+        self.assertIn("running on b", p.stderr)
+
+    def test_add_node_checks_the_machine_and_writes_one_line_per_node(self):
+        os.remove(self.conf) if os.path.exists(self.conf) else None
+        add = lambda *a: subprocess.run([RUN, "--add-node", *a], capture_output=True, text=True, env=self.env_for())
+        p = add("node", "slots=2")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertRegex(p.stdout, r"ok\s+git")
+        add("desk", "slots=3", "workers=2")
+        add("node", "slots=4")  # updates its line, keeps the other
+        with open(self.conf) as f:
+            self.assertEqual(f.read().splitlines(), ["desk slots=3 workers=2", "node slots=4"])
+        p = add("down")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("cannot reach down", p.stdout)
+        subprocess.run([RUN, "--remove-node", "desk"], capture_output=True, env=self.env_for())
+        with open(self.conf) as f:
+            self.assertEqual(f.read().splitlines(), ["node slots=4"])
+
+
+class ScriptStepsTest(unittest.TestCase):
+    """A script runs without tokens; each heavy step in it queues on its own."""
+
+    def setUp(self):
+        self.dir = os.path.realpath(tempfile.mkdtemp())
+        self.tokens = os.path.join(self.dir, "tokens")
+        os.makedirs(self.tokens)
+        self.bin = os.path.join(self.dir, "bin")
+        os.makedirs(self.bin)
+        make_hook(os.path.join(self.bin, "vitest"), "#!/bin/sh\necho ran > vitest.txt\nexit 4\n")
+        self.env = dict(BASE, PATH=f"{self.bin}:{os.environ['PATH']}", RUNNER_POOL_DIR=self.tokens, RUNNER_POOL_TOKENS="3",
+                        RUNNER_POOL_BIG="3", RUNNER_POOL_SMALL_LANE="0", RUNNER_POOL_MEM_MIN="0", RUNNER_POOL_WAIT_MAX="30",
+                        RUNNER_POOL_NODES=os.path.join(self.dir, "none"))
+
+    def script(self, body):
+        with open(os.path.join(self.dir, "s.sh"), "w") as f:
+            f.write(body)
+
+    def start(self):
+        return subprocess.Popen([RUN, "bash s.sh"], cwd=self.dir, env=self.env, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE, text=True)
+
+    def appears(self, name, seconds):
+        for _ in range(int(seconds * 10)):
+            if os.path.exists(os.path.join(self.dir, name)):
+                return True
+            time.sleep(0.1)
+        return False
+
+    def test_light_steps_run_at_once_and_only_the_heavy_step_waits(self):
+        self.script("echo light > light.txt\nvitest run\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = self.start()
+        try:
+            self.assertTrue(self.appears("light.txt", 5))  # the script did not wait for tokens
+            self.assertFalse(self.appears("vitest.txt", 1.5))  # its test run does
+        finally:
+            for fd in held:
+                os.close(fd)
+        _, err = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 4, err)  # the script's exit code, which is its last step's
+        with open(os.path.join(self.tokens, "runs.jsonl")) as f:
+            self.assertEqual([json.loads(l)["cmd"] for l in f], ["vitest run"])
+
+    def test_a_script_it_runs_is_held_to_the_same_rule(self):
+        with open(os.path.join(self.dir, "inner.sh"), "w") as f:
+            f.write("vitest run\n")
+        self.script("echo light > light.txt\nbash inner.sh\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = self.start()
+        try:
+            self.assertTrue(self.appears("light.txt", 5))
+        finally:
+            for fd in held:
+                os.close(fd)
+        p.communicate(timeout=30)
+        with open(os.path.join(self.dir, "inner.sh"), "w") as f:
+            f.write(f"{self.bin}/vitest run\n")
+        os.remove(os.path.join(self.dir, "light.txt"))
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = self.start()
+        try:
+            self.assertFalse(self.appears("light.txt", 1.5))  # the inner script calls a check by path
+        finally:
+            for fd in held:
+                os.close(fd)
+        p.communicate(timeout=30)
+
+    def test_a_heavy_step_called_by_path_keeps_the_whole_script_waiting(self):
+        self.script(f"echo light > light.txt\n{self.bin}/vitest run\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = self.start()
+        try:
+            self.assertFalse(self.appears("light.txt", 1.5))
+        finally:
+            for fd in held:
+                os.close(fd)
+        p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 4)
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "vitest.txt")))
+
+    def test_a_commit_in_a_script_does_not_hold_the_script(self):
+        subprocess.run(["git", "init", "-q", self.dir], check=True)
+        make_hook(os.path.join(self.dir, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 0\n")
+        self.script("echo light > light.txt\ngit -c user.name=t -c user.email=t@t commit -q --allow-empty -m x\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        try:
+            p = self.start()
+            p.communicate(timeout=10)
+            self.assertEqual(p.returncode, 0)
+            self.assertTrue(os.path.exists(os.path.join(self.dir, "light.txt")))
+        finally:
+            for fd in held:
+                os.close(fd)
+
+    def push_repo(self, hook):
+        git = lambda *a: subprocess.run(["git", "-C", self.dir, *a], check=True, capture_output=True, env=self.env)
+        self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")  # no dispatcher from this machine
+        subprocess.run(["git", "init", "-q", "--bare", os.path.join(self.dir, "remote.git")], check=True, env=self.env)
+        git("init", "-q")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
+        git("remote", "add", "origin", os.path.join(self.dir, "remote.git"))
+        make_hook(os.path.join(self.dir, ".git", "hooks", "pre-push"), hook)
+
+    def push(self):
+        return subprocess.Popen([RUN, "git push -q origin HEAD:main"], cwd=self.dir, env=self.env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+
+    def test_a_push_starts_at_once_and_only_its_hooks_check_waits(self):
+        self.push_repo("#!/bin/sh\necho hook > hook.txt\nvitest run\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = self.push()
+        try:
+            self.assertTrue(self.appears("hook.txt", 5))
+            self.assertFalse(self.appears("vitest.txt", 1.5))
+        finally:
+            for fd in held:
+                os.close(fd)
+        _, err = p.communicate(timeout=30)
+        self.assertNotEqual(p.returncode, 0, err)  # the hook's check failed, so the push did
+        with open(os.path.join(self.tokens, "runs.jsonl")) as f:
+            self.assertEqual([json.loads(l)["cmd"] for l in f], ["vitest run"])
+
+    def test_a_push_whose_hook_calls_a_check_by_path_waits_whole(self):
+        self.push_repo(f"#!/bin/sh\necho hook > hook.txt\n{self.bin}/vitest run\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = self.push()
+        try:
+            self.assertFalse(self.appears("hook.txt", 1.5))
+        finally:
+            for fd in held:
+                os.close(fd)
+        p.communicate(timeout=30)
+
+    def test_a_light_call_of_a_step_tool_does_not_queue(self):
+        self.script("vitest --version\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        try:
+            p = self.start()
+            p.communicate(timeout=10)
+            self.assertEqual(p.returncode, 4)
+        finally:
+            for fd in held:
+                os.close(fd)
+
+
+def try_hold(path):
+    import fcntl
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    os.write(fd, json.dumps({"pid": os.getpid(), "cmd": "held by test", "tokens": 1, "since": "00:00:00"}).encode())
+    return fd

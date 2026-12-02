@@ -1,0 +1,14 @@
+{
+  "name": "runner-pool",
+  "displayName": "Runner Pool",
+  "version": "2.0.0",
+  "description": "Many Claude sessions on one computer without freezing it, and your other machines doing their share: tests, type checks and builds queue for one pool of CPU tokens here and slots on the machines you attach over ssh; worker counts follow the share and leftover test workers are stopped.",
+  "author": {
+    "name": "SummerRiversound",
+    "url": "https://github.com/SummerRiversound"
+  },
+  "homepage": "https://github.com/SummerRiversound/awesome-claude-harness/tree/main/plugins/runner-pool#readme",
+  "repository": "https://github.com/SummerRiversound/awesome-claude-harness",
+  "license": "MIT",
+  "keywords": ["parallel-sessions", "resources", "tests", "hooks", "remote", "ssh"]
+}

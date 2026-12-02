@@ -19,9 +19,9 @@
       ]
     },
     {
-      "name": "heavy-run",
-      "source": "./plugins/heavy-run",
-      "description": "Many Claude sessions on one computer without freezing it: tests, type checks and builds share one pool of CPU tokens and their worker counts are capped to the share.",
+      "name": "runner-pool",
+      "source": "./plugins/runner-pool",
+      "description": "Many Claude sessions on one computer without freezing it, and your other machines doing their share: tests, type checks and builds queue for one pool of CPU tokens here and slots on machines you attach over ssh.",
       "category": "productivity",
       "tags": [
         "parallel-sessions",
