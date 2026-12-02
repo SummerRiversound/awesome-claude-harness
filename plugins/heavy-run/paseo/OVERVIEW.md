@@ -12,12 +12,13 @@ Needs the heavy-run Claude Code plugin from awesome-claude-harness on the daemon
 
 ## What it shows
 
-Pictures first; tap any block or bar for its command, where it ran, how long it waited and ran, and its exit code.
+In the app's language (English or Korean). Hover a bar or slot (tap, on touch) for its project, command, wait, run time and result.
 
-- Four numbers: runs going now, runs waiting, the median wait and the share of runs on the node over the last hour.
-- A card per machine: CPU demand (load over cores, with a mark at 100 %), a cell per token or node slot coloured by what holds it, and the last ten minutes of demand.
-- The queue: a block per waiting run, as wide as the tokens it needs.
-- The last fifteen minutes per machine: a dashed stretch for each run's wait, then a bar for its run, red-edged when it failed.
+- One sentence on top saying what matters now, such as runs waiting while node slots sit free.
+- Four numbers: running, waiting, the typical wait and the share of runs on the node over the last hour.
+- A card per machine: its check slots filled by the runs holding them, CPU use with the overflow said in words, and ten minutes of CPU.
+- The queue in order, each run's wait as a bar.
+- The last fifteen minutes per machine: a dotted line for each run's wait, then a bar for its run, red-edged when it failed.
 
 The ten-minute history is kept by the daemon from the polls, so it starts empty after a restart.
 

@@ -74,3 +74,36 @@ export function pushSample(history: StatusView['history'], sample: StatusView['h
 
 /** Where a 0..max value sits on a bar, in percent, clamped. */
 export const pct = (v: number, max: number) => `${Math.max(0, Math.min(100, (v / max) * 100))}%` as `${number}%`
+
+export interface Situation {
+  key: 'nodeDown' | 'nodeIdle' | 'busy' | 'calm' | 'idle'
+  tone: 'good' | 'warn' | 'bad'
+  running: number
+  waiting: number
+  /** Free node slots. */
+  free: number
+  /** Seconds the oldest waiting run has waited. */
+  oldest: number
+}
+
+/** The one-line answer at the top of the screen: the most pressing state wins. */
+export function situation(s: StatusView): Situation {
+  const running = s.spans.filter(x => x.state === 'running').length
+  const queue = s.spans.filter(x => x.state === 'waiting')
+  const waiting = queue.length
+  const onNode = s.remote ? s.spans.filter(x => x.state === 'running' && x.where === s.remote!.host).length : 0
+  const free = s.remote && !s.remote.down ? Math.max(0, s.remote.slots - onNode) : 0
+  const oldest = waiting ? Math.round((s.now - Math.min(...queue.map(x => x.queued))) / 1000) : 0
+  const base = { running, waiting, free, oldest }
+  if (s.remote?.down) return { ...base, key: 'nodeDown', tone: waiting ? 'bad' : 'warn' }
+  if (waiting && free) return { ...base, key: 'nodeIdle', tone: 'warn' }
+  if (waiting) return { ...base, key: 'busy', tone: 'warn' }
+  return { ...base, key: running ? 'calm' : 'idle', tone: 'good' }
+}
+
+/** Seconds as the unit a person would say: under 90 s in seconds, under 90 min in minutes, else hours. */
+export function duration(sec: number): ['sec' | 'min' | 'hour', number] {
+  if (sec < 90) return ['sec', Math.round(sec)]
+  if (sec < 5400) return ['min', Math.round(sec / 60)]
+  return ['hour', Math.round(sec / 360) / 10]
+}
