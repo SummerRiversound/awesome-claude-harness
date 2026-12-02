@@ -265,6 +265,9 @@ class SizeTest(unittest.TestCase):
                  "npx eslint $(git diff --name-only origin/main -- '*.ts' | rg -v d.ts)"]
         big = ["npx vitest run", "uv run pytest tests/", "npx vitest run src/pages src/components",
                "npm run build", "npm run typecheck", "npx eslint $(git ls-files)",
+               "npx vitest related --run src/components/table/DataTable.tsx",
+               "npx jest --findRelatedTests src/a.ts", "npx jest --onlyChanged",
+               "npx vitest run --changed origin/main",
                "npx prettier --check .", "npx eslint .", "npx eslint src", "ruff check .", "npx eslint 'src/**/*.ts'",
                "npx prettier --check src/a.ts && npx vitest run", "npx playwright test",
                "npx tsc --noEmit && npx vitest run", "npx playwright test e2e/a.spec.ts",

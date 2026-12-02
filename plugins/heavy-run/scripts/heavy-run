@@ -10,7 +10,8 @@
 
 Every session on this computer draws from one pool of HEAVY_TOKENS tokens (default: cores - 1).
 A whole suite, build, e2e run or a push that runs a pre-push hook takes HEAVY_BIG tokens
-(default 3); a run narrowed to files or a name filter (-t, -k, -g, a test file path, file::test), a
+(default 3); a run narrowed to test files or a name filter (-t, -k, -g, a test file path, file::test; not `vitest
+related` or `jest --findRelatedTests`, which can pull in much of the suite), a
 lone tsc/pyright/mypy, a commit (its hooks lint staged files) and prettier, eslint, ruff or
 markdownlint on named files (or on `$(cat list)` / `$(git diff --name-only ...)`) take 1. Other git
 commands, and a commit or push with no hook to run, cost nothing. An explicit worker count (-n 4, --workers 4, -j 4) takes that many.
@@ -77,6 +78,8 @@ NOT_FILTER = re.compile(r"\s(?:-c|--config|--ignore|--ignore-glob|--deselect|--e
                         r"--cov-config|--reporter|--outputFile|--output-file|--setupFiles)(?:[\s=])\S+")
 FILTER = re.compile(r"\s(?:-k|-t|-g|-run|--grep|--testNamePattern|--test-name-pattern)(?:[\s=]|$)|::|"
                     r"\s[^\s-]\S*\.(?:py|[cm]?[jt]sx?)\b")
+# Tests found from changed files: a file a lot of code imports pulls in much of the suite.
+RELATED = re.compile(r"\bvitest\s+(?:\S+\s+)*?related\b|--findRelatedTests\b")
 SINGLE = re.compile(r"\b(?:tsc|pyright|mypy)\b")
 WORKERS = re.compile(r"\s(?:-n|--numprocesses|--workers|-j|--jobs|--maxWorkers|--max-workers)[\s=](\d+)\b")
 # Worker flags count only after a tool that takes them: `tail -n 40` or `nice -n 5` is not a worker count.
@@ -121,7 +124,7 @@ def need_of(label):
             paths = [a for a in lint.group(1).split() if not a.startswith("-") and not a.isdigit()]
             return bool(paths) and all(re.fullmatch(r"[^*?{}]*[^/]\.[A-Za-z0-9]+", a.strip("'\"")) for a in paths)
         if RUNNER.search(seg):
-            return bool(FILTER.search(seg))
+            return bool(FILTER.search(seg)) and not RELATED.search(seg)
         return bool(SINGLE.search(seg)) and not re.search(r"\b(?:npm|pnpm|yarn|bun)\b", seg)
 
     return 1 if all(small(x) for x in segs) else BIG
