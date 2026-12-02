@@ -209,9 +209,12 @@ export interface Layer { label: string; color: string; values: (number | null)[]
  * Columns over time, stacked when given several layers, scaled to `max`. The pointer position (shared through
  * `hoverT`, so charts side by side follow one another) draws a crosshair and a readout of every layer.
  */
-export function Chart({ x, times, layers, max = 1, height = 72, hoverT, onHover, format, guide, from, to, overlay, stamp }: {
+export function Chart({ x, times, layers, max = 1, height = 72, hoverT, onHover, format, guide, from, to, overlay, stamp, slots = 0 }: {
   x: Ctx; times: number[]; layers: Layer[]; max?: number; height?: number; hoverT: number | null; onHover: (t: number | null) => void
   format: (v: number) => string; guide?: number; from: string; to: string
+  /** Columns the full range holds: fewer readings (a sampler that just started) sit at the right at that width
+   * instead of stretching over the chart. */
+  slots?: number
   /** Draw the layers over one another from the baseline (first behind) instead of stacking them. */
   overlay?: boolean
   /** How the readout names a column's time; a clock time by default. */
@@ -219,7 +222,12 @@ export function Chart({ x, times, layers, max = 1, height = 72, hoverT, onHover,
 }) {
   const [width, setWidth] = useState(0)
   const n = times.length
-  const at = (px: number) => (n && width ? Math.max(0, Math.min(n - 1, Math.floor((px / width) * n))) : null)
+  const pad = Math.max(0, slots - n)
+  const total = n + pad
+  const at = (px: number) => {
+    const k = n && width ? Math.min(n - 1, Math.floor((px / width) * total) - pad) : -1
+    return k >= 0 ? k : null
+  }
   let i: number | null = null
   if (hoverT != null && n) {
     i = 0
@@ -235,6 +243,7 @@ export function Chart({ x, times, layers, max = 1, height = 72, hoverT, onHover,
         onPointerMove={move} onPointerDown={move} onPointerLeave={() => onHover(null)}>
         {guide != null ? <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: `${(guide / max) * 100}%`, borderTopWidth: 1, borderStyle: 'dashed', borderColor: x.c.border }} /> : null}
         {n === 0 ? <Text style={{ color: x.c.foregroundMuted, fontSize: 12, alignSelf: 'center' }}>…</Text> : null}
+        {pad ? <View pointerEvents="none" style={{ flex: pad }} /> : null}
         {times.map((_, k) => (
           <View key={k} pointerEvents="none" style={{ flex: 1, height: '100%', flexDirection: 'column-reverse', gap: 1, opacity: i == null || i === k ? 1 : 0.55 }}>
             {layers.map(l => {
@@ -246,9 +255,9 @@ export function Chart({ x, times, layers, max = 1, height = 72, hoverT, onHover,
         ))}
         {i != null ? (
           <>
-            <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, left: `${((i + 0.5) / n) * 100}%`, width: 1, backgroundColor: x.c.foreground, opacity: 0.6 }} />
+            <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, left: `${((pad + i + 0.5) / total) * 100}%`, width: 1, backgroundColor: x.c.foreground, opacity: 0.6 }} />
             <View pointerEvents="none" style={{
-              position: 'absolute', top: -6, [i > n / 2 ? 'right' : 'left']: `${(i > n / 2 ? (n - i + 0.5) / n : (i + 0.5) / n) * 100 + 1}%`,
+              position: 'absolute', top: -6, [pad + i > total / 2 ? 'right' : 'left']: `${(pad + i > total / 2 ? (n - i - 0.5) / total : (pad + i + 0.5) / total) * 100 + 1}%`,
               backgroundColor: x.c.surface2, borderColor: x.c.border, borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5, gap: 2,
               boxShadow: '0 4px 14px rgba(0,0,0,0.25)', zIndex: 5,
             }}>

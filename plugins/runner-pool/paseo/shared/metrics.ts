@@ -45,7 +45,14 @@ export type Range = z.infer<typeof range>
 export const metricsRpc = defineRpc({ name: 'metrics.read', input: z.object({ range }), output: metricsView })
 
 /** At most `points` samples covering `ms`: the average of each bucket, so a long range stays light to draw. */
-export function downsample(history: Sample[], now: number, ms: number, points = 90): Sample[] {
+/** Seconds between readings; the daemon samples at this pace. */
+export const EVERY_MS = 5_000
+const POINTS = 90
+
+/** Columns a chart of this range holds once its history is full: one per reading, at most POINTS. */
+export const columnsOf = (r: Range) => Math.min(POINTS, Math.round(RANGE_MS[r] / EVERY_MS))
+
+export function downsample(history: Sample[], now: number, ms: number, points = POINTS): Sample[] {
   const kept = history.filter(s => s.t > now - ms)
   if (kept.length <= points) return kept
   const size = ms / points
