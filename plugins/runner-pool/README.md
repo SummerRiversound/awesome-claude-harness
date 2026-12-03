@@ -45,7 +45,8 @@ makes those commands share the cores instead.
    machine answers without a password and has git, Node.js, uv, Rust and a C compiler, says what is
    missing and for which checks, and writes a line to `~/.config/runner-pool/nodes`
    (`<ssh host> slots=N [workers=N]`, slots defaulting to a third of its cores).
-   `runner-pool --remove-node <ssh host>` takes it off.
+   `runner-pool --remove-node <ssh host>` takes it off. Add `checks=npm` (or `checks=uv`) to keep one
+   kind of project off a machine that runs it slowly or with tests that read local history.
    - What goes: whole checks that only read the tree (type check, full unit run, lint without
      fixes; `uv run pytest` and `uv run pyright` in a uv project). The working tree as it is,
      uncommitted edits included, goes over as a git snapshot; `npm ci` or `uv sync` runs there when
