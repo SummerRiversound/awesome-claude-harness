@@ -7,7 +7,7 @@ import { metricsRpc, type Range } from '../shared/metrics'
 import { cancelRpc, stopRpc } from '../shared/runs'
 import { type Span, statusRpc } from '../shared/status'
 import { Dashboard } from './dashboard'
-import { luminance, Segmented, type T } from './kit'
+import { luminance, Segmented, type T, TipHost } from './kit'
 import { strings } from './strings'
 import { TABS } from './tabs'
 
@@ -38,7 +38,9 @@ export function StatusScreen({ theme, layout }: PluginScreenProps) {
       e => toast.error(t('act.error', { msg: (e as Error).message })))
   }
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: c.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 28, gap: 20 }}>
+    <ScrollView style={{ flex: 1, backgroundColor: c.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 28 }}>
+      <TipHost>
+      <View style={{ gap: 20 }}>
       {TABS.length ? (
         <View style={{ maxWidth: 1180, width: '100%', alignSelf: 'center', flexDirection: 'row' }}>
           <Segmented x={{ c, t, dark: luminance(c.surface0) < 0.2, now: Date.now() }} value={tab} onChange={v => { setTabArg(undefined); setTab(v) }}
@@ -50,6 +52,8 @@ export function StatusScreen({ theme, layout }: PluginScreenProps) {
           paused={paused} onPause={() => setPaused(p => !p)} compact={layout.compact} act={act} say={msg => toast.show(msg)}
           openNode={openNode} onOpenNode={setOpenNode} />
         : <Text style={{ color: c.foregroundMuted }}>{q.error ? t('error', { msg: (q.error as Error).message }) : t('loading')}</Text>}
+      </View>
+      </TipHost>
     </ScrollView>
   )
 }

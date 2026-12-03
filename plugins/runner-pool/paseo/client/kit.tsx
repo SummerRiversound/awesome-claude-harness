@@ -1,5 +1,5 @@
 import { Icon } from '@getpaseo/plugin/client/ui'
-import { type ReactNode, useEffect, useState } from 'react'
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react'
 import { Modal, Platform, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native'
 import type { Kind, Span } from '../shared/status'
 import { duration } from '../shared/view'
@@ -55,6 +55,47 @@ export const menuProps = (onMenu?: (at: Point) => void) => (onMenu ? {
   ...(Platform.OS === 'web' ? { onContextMenu: (e: { nativeEvent: object; preventDefault(): void }) => { e.preventDefault(); onMenu(pointOf(e)) } } : {}),
 } : {})
 
+type Rect = { x: number; y: number; w: number; h: number }
+type Shown = { id: number; rect: Rect; align: 'left' | 'right'; below?: boolean; node: ReactNode }
+const TipLayer = createContext<{ show: (b: Shown) => void; hide: (id: number) => void } | null>(null)
+const TIP_W = 300
+let tipIds = 0
+
+/**
+ * The layer bubbles are drawn in: the last child of the screen, above every panel, so a bubble is never covered by a
+ * later sibling or cut by its own panel. Without it a Tip draws its bubble in place.
+ */
+export function TipHost({ children }: { children: ReactNode }) {
+  const [b, setB] = useState<(Shown & { origin: Rect; h: number | null }) | null>(null)
+  const ref = useRef<View>(null)
+  const win = useWindowDimensions()
+  const layer = useRef({
+    show: (s: Shown) => ref.current?.measureInWindow((x, y, w, h) =>
+      setB(prev => ({ ...s, origin: { x, y, w, h }, h: prev?.id === s.id ? prev.h : null }))),
+    hide: (id: number) => setB(prev => (prev?.id === id ? null : prev)),
+  }).current
+  let pos: { left: number; top: number } | null = null
+  if (b && b.h != null) {
+    const left = Math.max(8, Math.min(b.align === 'left' ? b.rect.x : b.rect.x + b.rect.w - TIP_W, win.width - TIP_W - 8))
+    const above = b.rect.y - b.h - 6
+    const top = b.below || above < 8 ? b.rect.y + b.rect.h + 6 : above
+    pos = { left: left - b.origin.x, top: top - b.origin.y }
+  }
+  return (
+    <TipLayer.Provider value={layer}>
+      <View ref={ref} collapsable={false} style={{ position: 'relative' }}>
+        {children}
+        {b ? (
+          <View pointerEvents="none" onLayout={e => { const h = e.nativeEvent.layout.height; setB(p => (p && p.h !== h ? { ...p, h } : p)) }}
+            style={{ position: 'absolute', zIndex: 1000, width: TIP_W, left: pos?.left ?? 0, top: pos?.top ?? 0, opacity: pos ? 1 : 0 }}>
+            {b.node}
+          </View>
+        ) : null}
+      </View>
+    </TipLayer.Provider>
+  )
+}
+
 /**
  * Hover (or tap, on touch) shows a bubble above the child, or below it near the top of the screen; `onMenu` adds a context
  * menu. Given `onPress`, a press acts instead and a long press shows the bubble.
@@ -63,19 +104,32 @@ export function Tip({ x, content, align = 'left', below, style, onMenu, onPress,
   x: Ctx; content: ReactNode; align?: 'left' | 'right'; below?: boolean; style?: object; onMenu?: (at: Point) => void; onPress?: (at: Point) => void; children?: ReactNode
 }) {
   const [open, setOpen] = useState(false)
+  const layer = useContext(TipLayer)
+  const ref = useRef<View>(null)
+  const id = useRef(++tipIds).current
+  const bubble = (
+    <View style={{
+      width: TIP_W, backgroundColor: x.c.surface2, borderColor: x.c.border, borderWidth: 1, borderRadius: 10, paddingVertical: 10, paddingHorizontal: 12, gap: 4,
+      boxShadow: '0 6px 20px rgba(0,0,0,0.28)',
+    }}>{typeof content === 'string' ? <Text style={{ color: x.c.foreground, fontSize: 12, lineHeight: 17 }}>{content}</Text> : content}</View>
+  )
+  // Re-sent on every render while open, so a bubble over a live run follows its numbers.
+  useEffect(() => {
+    if (!layer) return
+    if (!open) return layer.hide(id)
+    ref.current?.measureInWindow((rx, ry, w, h) => layer.show({ id, rect: { x: rx, y: ry, w, h }, align, below, node: bubble }))
+  })
+  useEffect(() => () => layer?.hide(id), [layer, id])
   return (
-    <Pressable onHoverIn={() => setOpen(true)} onHoverOut={() => setOpen(false)}
+    <Pressable ref={ref} onHoverIn={() => setOpen(true)} onHoverOut={() => setOpen(false)}
       onPress={onPress ? e => onPress(pointOf(e)) : () => setOpen(o => !o)} onLongPress={onPress ? () => setOpen(o => !o) : undefined}
       {...menuProps(onMenu && (at => { setOpen(false); onMenu(at) }))}
-      style={[style, open ? { zIndex: 50 } : null]}>
+      style={[style, open && !layer ? { zIndex: 50 } : null]}>
       {children}
-      {open ? (
-        <View style={{
-          position: 'absolute', [below ? 'top' : 'bottom']: '100%', [below ? 'marginTop' : 'marginBottom']: 6, [align]: 0,
-          width: 280, zIndex: 50, pointerEvents: 'none',
-          backgroundColor: x.c.surface2, borderColor: x.c.border, borderWidth: 1, borderRadius: 10, paddingVertical: 10, paddingHorizontal: 12, gap: 4,
-          boxShadow: '0 6px 20px rgba(0,0,0,0.28)',
-        }}>{typeof content === 'string' ? <Text style={{ color: x.c.foreground, fontSize: 12, lineHeight: 17 }}>{content}</Text> : content}</View>
+      {open && !layer ? (
+        <View pointerEvents="none" style={{ position: 'absolute', [below ? 'top' : 'bottom']: '100%', [below ? 'marginTop' : 'marginBottom']: 6, [align]: 0, zIndex: 50 }}>
+          {bubble}
+        </View>
       ) : null}
     </Pressable>
   )
@@ -113,6 +167,7 @@ export function etaText(x: Ctx, s: Span): string | null {
 export function progressText(x: Ctx, s: Span): string | null {
   const p = s.state === 'running' ? s.progress : null
   if (!p) return null
+  if (p.basis === 'time' && s.eta?.over) return null // past its usual time, a percentage of it says nothing
   const pct = Math.floor(p.pct * 100)
   return p.basis === 'files' ? x.t('progress.files', { done: p.done?.toLocaleString(), total: p.total?.toLocaleString(), pct }) : x.t(`progress.${p.basis}`, { pct })
 }
@@ -142,10 +197,12 @@ export function RunTip({ x, s }: { x: Ctx; s: Span }) {
         <Text style={{ color: s.code ? x.c.statusDanger : x.c.statusSuccess, fontSize: 12 }}>{s.code ? x.t('tip.failed', { code: s.code }) : x.t('tip.ok')}</Text>
       ) : null}
       {etaText(x, s) ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Icon name="Timer" size={12} color={s.eta?.over ? x.c.statusWarning : x.c.foreground} />
-          <Text style={{ color: s.eta?.over ? x.c.statusWarning : x.c.foreground, fontSize: 12, ...NUM }}>{etaText(x, s)}</Text>
-          <Text style={{ color: x.c.foregroundMuted, fontSize: 11 }}>{x.t(`eta.basis.${s.eta?.basis ?? 'none'}`, { n: s.eta?.n ?? 0 })}</Text>
+        <View style={{ gap: 1 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Icon name="Timer" size={12} color={s.eta?.over ? x.c.statusWarning : x.c.foreground} />
+            <Text style={{ flexShrink: 1, color: s.eta?.over ? x.c.statusWarning : x.c.foreground, fontSize: 12, ...NUM }}>{etaText(x, s)}</Text>
+          </View>
+          <Text style={{ marginLeft: 18, color: x.c.foregroundMuted, fontSize: 11 }}>{x.t(`eta.basis.${s.eta?.basis ?? 'none'}`, { n: s.eta?.n ?? 0 })}</Text>
         </View>
       ) : null}
       {progressText(x, s) ? (
