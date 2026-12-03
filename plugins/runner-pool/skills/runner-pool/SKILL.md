@@ -14,7 +14,7 @@ a call only when wrapping would change what runs (a trailing `&`, or a command t
 
 The computer has one pool of tokens, cores minus one by default. A whole suite, build or e2e run
 takes 3 tokens and gets 3 worker processes; a run narrowed to test files or a name
-filter (not `vitest related` or `jest --findRelatedTests`), a commit (its hooks lint staged files) and prettier, eslint, ruff or markdownlint on named
+filter (`vitest related` when its imports reach at most 20 test files; not `jest --findRelatedTests`), a commit (its hooks lint staged files) and prettier, eslint, ruff or markdownlint on named
 files (or on `$(cat list)` / `$(git diff --name-only ...)`) take 1 token and 1 worker; other git
 commands, a commit with no hook to run, and any `git push` (even one whose pre-push hook runs tests: a push is
 short and blocks the work after it) take none; an explicit `-n N` or `--workers N` takes N tokens (up to the

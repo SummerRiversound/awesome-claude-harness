@@ -12,8 +12,8 @@
 
 Every session on this computer draws from one pool of RUNNER_POOL_TOKENS tokens (default: cores - 1).
 A whole suite, build or e2e run takes RUNNER_POOL_BIG tokens
-(default 3); a run narrowed to test files or a name filter (-t, -k, -g, a test file path, file::test; not `vitest
-related` or `jest --findRelatedTests`, which can pull in much of the suite), a
+(default 3); a run narrowed to test files or a name filter (-t, -k, -g, a test file path, file::test, `vitest
+related` whose imports reach at most 20 test files; not `jest --findRelatedTests`), a
 lone tsc/pyright/mypy, a commit (its hooks lint staged files) and prettier, eslint, ruff or
 markdownlint on named files (or on `$(cat list)` / `$(git diff --name-only ...)`) take 1. Other git
 commands, and a commit with no hook to run, cost nothing. A git push costs nothing and never waits, even when its
@@ -59,7 +59,7 @@ Every RUNNER_POOL_* setting can also go in ~/.config/runner-pool/settings (KEY=V
 run so a change reaches running sessions; the environment wins. RUNNER_POOL_SERVICE_PATTERN (a regex, unset by default) marks runs that use one shared service stack
 (fixed container names or ports); those also wait for a single machine-wide service lock.
 """
-import atexit, fcntl, glob, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
+import atexit, fcntl, functools, glob, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 
 
 def load_settings():
@@ -248,6 +248,89 @@ def name_listed(script):
     return LISTED.sub(names, script)
 
 
+# What `vitest related <files>` runs, read from import statements: every test file whose imports reach the files.
+TEST_FILE = re.compile(r"\.(?:test|spec)\.[cm]?[jt]sx?$")
+SOURCE_EXTS = (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs", ".vue", ".svelte")
+IMPORTS = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"]([^'"]+)['"]""")
+TYPE_IMPORTS = re.compile(r"""\b(?:import|export)\s+type\b[^;'"]*?\bfrom\s*['"][^'"]+['"]""")  # erased when compiled
+VITE_CONFIGS = [f"{n}.config.{e}" for n in ("vitest", "vite") for e in ("ts", "mts", "cts", "js", "mjs", "cjs")]
+RERUN_ALL = re.compile(r"(?:^|/)(?:package\.json|(?:vitest|vite)\.config\.[cm]?[jt]s|vitest\.workspace\.\w+)$")
+
+
+@functools.lru_cache(maxsize=None)
+def related_tests(label, cwd):
+    """How many test files the `vitest related <files>` call in this command runs, or None when that cannot be read
+    (no such call, a variable, a glob, a missing file). It follows static, dynamic and require imports from each test
+    file, as vitest's module graph does, but not type-only ones, and matches an alias by the folder it names
+    (@constants/x as constants/x). Checked against vitest on one repository, it matched exactly at a few dozen files
+    and came up about 15% short at a few hundred."""
+    call = next((x for x in pieces(label) if re.search(r"\bvitest\s+(?:\S+\s+)*?related\b", x)), None)
+    try:
+        w = shlex.split(re.sub(r"\d?>>?&?\s*\S+", "", call)) if call else []
+    except ValueError:
+        return None
+    i = next((k for k in range(len(w) - 1) if os.path.basename(w[k]) == "vitest" and w[k + 1] == "related"), None)
+    args = [a for a in w[i + 2:] if not a.startswith("-")] if i is not None else []
+    if not args or any(re.search(r"[$`*?{]", a) for a in args):
+        return None
+    paths = tuple(os.path.realpath(os.path.join(cwd, a)) for a in args)
+    if not all(os.path.isfile(p) for p in paths):
+        return None  # also an option's value (`--reporter dot`): unreadable, so sized as before
+    if any(RERUN_ALL.search(p) for p in paths):
+        return 10 ** 6  # vitest reruns every test when its config or package.json changes
+    conf = find_up(cwd, VITE_CONFIGS + ["package.json"])
+    return conf and count_related(os.path.realpath(os.path.dirname(conf)), paths)
+
+
+def count_related(root, targets):
+    files = []
+    for d, dirs, names in os.walk(root):
+        dirs[:] = [x for x in dirs if x not in ("node_modules", "dist", "build", "coverage") and not x.startswith(".")]
+        files += [os.path.join(d, n) for n in names if n.endswith(SOURCE_EXTS)]
+        if len(files) > 50000:
+            return None  # reading this many would cost more than the guess saves
+    stem = {f: os.path.splitext(f)[0] for f in files}
+    by_name = {}
+    for f, st in stem.items():
+        parts = st.split(os.sep)
+        for name in parts[-1:] + (parts[-2:-1] if parts[-1] == "index" else []):
+            by_name.setdefault(name, []).append(f)
+
+    def resolve(src, spec):
+        if spec.startswith("."):
+            base = os.path.normpath(os.path.join(os.path.dirname(src), spec))
+            tries = [base + e for e in ("",) + SOURCE_EXTS] + [os.path.join(base, "index" + e) for e in SOURCE_EXTS]
+            return next(([f] for f in tries if f in stem), [])
+        if spec[0] not in "@~#/" or "/" not in spec:
+            return []  # a package: vitest leaves node_modules out of the graph too
+        spec = os.path.splitext(spec)[0] if spec.endswith(SOURCE_EXTS) else spec
+        head, rest = ("", spec[1:]) if spec[0] == "/" else spec.split("/", 1)
+        for want in filter(None, (head.lstrip("@~#") and f"{head.lstrip('@~#')}/{rest}", rest)):
+            hits = [f for f in by_name.get(want.rsplit("/", 1)[-1], [])
+                    if stem[f].endswith((f"/{want}", f"/{want}/index"))]
+            if hits and ("/" in want or len(hits) == 1):  # one bare name such as `index` would match every folder
+                return hits
+        return []
+
+    importers = {}
+    for f in files:
+        try:
+            with open(f, errors="replace") as fh:
+                text = fh.read(512 * 1024)
+        except OSError:
+            continue
+        for spec in IMPORTS.findall(TYPE_IMPORTS.sub("", text)):
+            for dep in resolve(f, spec):
+                importers.setdefault(dep, set()).add(f)
+    seen, todo = set(targets), list(targets)
+    while todo:
+        for f in importers.get(todo.pop(), ()):
+            if f not in seen:
+                seen.add(f)
+                todo.append(f)
+    return sum(1 for f in seen if TEST_FILE.search(f))
+
+
 def need_of(label):
     """Tokens the command needs, from its text."""
     s = os.environ.get("RUNNER_POOL_SIZE", "").lower()
@@ -291,6 +374,9 @@ def need_of(label):
             paths = [a for a in lint.group(1).split() if not a.startswith("-") and not a.isdigit()]
             return bool(paths) and all(re.fullmatch(r"[^*?{}]*[^/]\.[A-Za-z0-9]+", a.strip("'\"")) for a in paths)
         if RUNNER.search(seg):
+            n = related_tests(seg, cwd) if RELATED.search(seg) else None
+            if n is not None:
+                return n <= LIST_MAX
             return bool(FILTER.search(seg)) and not RELATED.search(seg)
         return bool(SINGLE.search(seg)) and not re.search(r"\b(?:npm|pnpm|yarn|bun)\b", seg)
 
@@ -1291,8 +1377,8 @@ def kind_of(cmd):
     since a node can be several times slower at a suite than at a test file or two."""
     if re.search(r"\bgit\s+(?:-\S+\s+(?:\S+\s+)?)*(?:commit|push)\b", cmd):
         return "git"
-    if is_suite(cmd, BIG):
-        return "suite"
+    if is_suite(cmd, BIG) or (related_tests(cmd, os.getcwd()) or 0) > LIST_MAX:
+        return "suite"  # a related run that reaches many test files weighs like one
     if re.search(r"type-?check|\btsc\b|pyright|mypy", cmd):
         return "check"
     if re.search(r"\blint\b|eslint|prettier|ruff|markdownlint", cmd):
