@@ -83,7 +83,7 @@ test('Mac: runs, agents, Paseo, the OS and the rest each get their processes', (
   assert.deepEqual([remote.id, remote.kind, remote.label, remote.runKind, remote.detail], ['run:46223', 'run', 'web-app', 'test', 'Fix the search page'])
   assert.equal(c.groupOf.get(46223), 'run:46223') // the wrapper is part of its run
   assert.equal(c.groupOf.get(48265), 'run:65358')
-  assert.equal(groupOf(c, 48265).label, '14822-length-limits')
+  assert.equal(groupOf(c, 48265).label, 'feature-b')
   for (const pid of [84214, 84345, 31169, 46192]) assert.equal(c.groupOf.get(pid), `agent:${A}`, String(pid))
   assert.equal(groupOf(c, 84214).label, 'Fix the search page')
   assert.equal(c.groupOf.get(3079), 'agent:fb87de88-41ad-4557-88de-4e1ccecd6266')
@@ -162,7 +162,7 @@ test('Mac: an orphaned test worker in an ended run\'s folder is that run\'s left
   // The vitest worker of the run above, as it would look 35 minutes after its wrapper died.
   const orphan: Raw = { ...row(48249), ppid: 1, elapsed: 2100 }
   const ended = MAC.filter(p => p.pid !== 65358 && p.pid !== 48249).concat(orphan)
-  const cwd = new Map([[48249, '/Users/me/src/src/web-app/.claude/worktrees/14822-length-limits']])
+  const cwd = new Map([[48249, '/Users/me/src/src/web-app/.claude/worktrees/feature-b']])
   assert.equal(isMacLeftover(orphan, ME), true)
   assert.equal(isMacLeftover({ ...orphan, elapsed: 600 }, ME), false)
   assert.equal(isMacLeftover({ ...orphan, ppid: 40792 }, ME), false)
@@ -170,7 +170,7 @@ test('Mac: an orphaned test worker in an ended run\'s folder is that run\'s left
   assert.equal(isMacLeftover({ ...orphan, args: `${orphan.args} --watch` }, ME), false)
   assert.equal(isMacLeftover({ ...row(272), ppid: 1, elapsed: 9999 }, ME), false) // not a heavy tool
   const c = classify(ended, IDS, ctx(macRoots(ended, cwd)))
-  assert.equal(c.groupOf.get(48249), 'left:14822-length-limits')
+  assert.equal(c.groupOf.get(48249), 'left:feature-b')
   assert.equal(groupOf(c, 48249).kind, 'leftover')
   // Every run in that folder still has its wrapper (tok8's ended run aside, as captured): nothing is left over.
   const live = MAC.filter(p => p.pid !== 48249).concat(orphan)
@@ -197,7 +197,7 @@ test('explain: owner, tree position and the burst ceiling', () => {
   const chrome = explainOf(row(31169), groupOf(c, 31169), MAC, c)
   assert.deepEqual([chrome.kind, chrome.owner, chrome.leftTree, chrome.parent], ['agent', 'Fix the search page', false, 'node playwright-mcp'])
   const worker = explainOf(row(48265), groupOf(c, 48265), MAC, c)
-  assert.deepEqual([worker.kind, worker.owner, worker.runKind, worker.state], ['run', '14822-length-limits', 'other', 'just-started'])
+  assert.deepEqual([worker.kind, worker.owner, worker.runKind, worker.state], ['run', 'feature-b', 'other', 'just-started'])
   assert.equal(explainOf(row(40792), groupOf(c, 40792), MAC, c).children, 1)
   // An agent's helper reparented to launchd keeps the agent's id but has left its tree.
   const gone = MAC.map(p => (p.pid === 84800 ? { ...p, ppid: 1, cpu: 70, elapsed: 7200 } : p))
