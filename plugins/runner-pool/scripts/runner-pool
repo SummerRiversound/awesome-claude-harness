@@ -952,7 +952,7 @@ def typical(host, project, cmd, kind):
     """The median run time of this command in this project on that host, else of its kind there (3 runs), or None."""
     runs = [r for r in run_times() if r[0] == host]
     for same, least in ((lambda r: r[1] == project and r[2] == cmd, 1), (lambda r: r[3] == kind, 3)):
-        t = sorted(r[4] for r in runs if same(r))[-20:]
+        t = sorted([r[4] for r in runs if same(r)][-20:])  # the latest 20, not the 20 slowest
         if len(t) >= least:
             return t[len(t) // 2]
     return None

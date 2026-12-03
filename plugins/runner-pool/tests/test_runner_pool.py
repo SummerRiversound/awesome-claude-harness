@@ -871,6 +871,12 @@ class RemoteTest(unittest.TestCase):
         p, _ = self.run_here("npm run type-check > out.txt 2>&1", busy=False)
         self.assertIn("running on node", p.stderr)
 
+    def test_the_usual_time_comes_from_the_latest_runs_not_the_slowest(self):
+        # the node was slow at first and is quick now: its latest 20 runs decide, so it is quicker than here
+        self.log_runs(*[("node", 500)] * 20, *[("node", 10)] * 20, ("local", 30))
+        p, _ = self.run_here("npm run type-check > out.txt 2>&1", busy=False)
+        self.assertIn("running on node", p.stderr)
+
     def test_a_check_no_quicker_on_the_node_takes_free_tokens_here(self):
         self.log_runs(("local", 30), ("node", 31))
         p, _ = self.run_here("npm run type-check > out.txt 2>&1", busy=False)
