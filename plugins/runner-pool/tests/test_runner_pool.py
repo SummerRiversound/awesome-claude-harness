@@ -429,7 +429,7 @@ class TokenTest(unittest.TestCase):
 
     def test_only_one_whole_test_suite_runs_at_once(self):
         # 6 tokens fit three runs of 2, but a suite grows after it starts: a second one waits, a build does not
-        took, out = self.parallel(["sleep 1.5; echo s1 # vitest", "sleep 1.5; echo s2 # vitest", "sleep 0.5; echo build"],
+        took, out = self.parallel(["sleep 1.5; true vitest; echo s1", "sleep 0.2; true vitest; echo s2", "sleep 0.6; echo build"],
                                   gap=0.3, RUNNER_POOL_SIZE="big", RUNNER_POOL_TOKENS="6")
         self.assertEqual([o[1] for o in out], ["build", "s1", "s2"])  # build before s1: it did not queue behind s2
 
@@ -438,13 +438,36 @@ class TokenTest(unittest.TestCase):
                                   gap=0.3, RUNNER_POOL_SIZE="big", RUNNER_POOL_TOKENS="6")
         self.assertEqual([o[1].split()[0] for o in out], ["b", "a"])
 
+    def fake_vm_stat(self, free_gib):
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "vm_stat"), "w") as f:
+            f.write(f"#!/bin/sh\necho 'Mach Virtual Memory Statistics: (page size of 16384 bytes)'\n"
+                    f"echo 'Pages free: {int(free_gib * 65536)}.'\necho 'Pages inactive: 0.'\n")
+        os.chmod(os.path.join(d, "vm_stat"), 0o755)
+        return f"{d}:{os.environ['PATH']}"
+
+    @unittest.skipUnless(sys.platform == "darwin", "reads vm_stat")
+    def test_a_second_suite_waits_for_memory_while_a_build_goes_past(self):
+        # two suite slots, 5 GiB a suite: with 8 GiB free the first suite still owes almost 5, so the second waits
+        took, out = self.parallel(["sleep 1.5; true vitest; echo s1", "sleep 0.5; true vitest; echo s2", "sleep 0.3; echo build"],
+                                  gap=0.3, RUNNER_POOL_SIZE="big", RUNNER_POOL_TOKENS="7", RUNNER_POOL_SUITES="2",
+                                  RUNNER_POOL_SUITE_MEM="5", PATH=self.fake_vm_stat(8))
+        self.assertEqual([o[1] for o in out], ["build", "s1", "s2"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "reads vm_stat")
+    def test_a_second_suite_starts_when_memory_has_room(self):
+        took, out = self.parallel(["sleep 1.5; true vitest; echo s1", "sleep 0.2; true vitest; echo s2"],
+                                  gap=0.3, RUNNER_POOL_SIZE="big", RUNNER_POOL_TOKENS="7", RUNNER_POOL_SUITES="2",
+                                  RUNNER_POOL_SUITE_MEM="5", PATH=self.fake_vm_stat(20))
+        self.assertEqual([o[1] for o in out], ["s2", "s1"])
+
     def test_a_related_run_is_not_a_whole_suite(self):
-        took, out = self.parallel(["sleep 1.5; echo a # vitest", "sleep 0.2; echo b # vitest related x.ts"],
+        took, out = self.parallel(["sleep 1.5; true vitest; echo a", "sleep 0.2; true vitest related x.ts; echo b"],
                                   gap=0.3, RUNNER_POOL_SIZE="big", RUNNER_POOL_TOKENS="6")
         self.assertEqual([o[1] for o in out], ["b", "a"])
 
     def test_a_big_run_of_named_test_files_is_not_a_whole_suite(self):
-        took, out = self.parallel(["sleep 1.5; echo a # vitest run a.test.ts", "sleep 0.2; echo b # npx vitest run b.test.tsx c.test.tsx"],
+        took, out = self.parallel(["sleep 1.5; true vitest run a.test.ts; echo a", "sleep 0.2; true npx vitest run b.test.tsx c.test.tsx; echo b"],
                                   gap=0.3, RUNNER_POOL_SIZE="big", RUNNER_POOL_TOKENS="6")
         self.assertEqual([o[1] for o in out], ["b", "a"])
 

@@ -32,7 +32,8 @@ free memory is under RUNNER_POOL_MEM_MIN percent (default 15; 0 turns both memor
 kernel reports memory pressure (macOS), and someone else holds tokens. A whole test suite (a big run with
 a vitest, jest, pytest, mocha, go test or npm test call no file, -k/-t filter or `related` narrows) also waits while
 RUNNER_POOL_SUITES of them (default 1) run here: a suite grows after it starts, so the memory check
-at its start cannot tell. Other big runs go ahead of a suite waiting for that. A run that
+at its start cannot tell. With RUNNER_POOL_SUITE_MEM (GiB a suite reaches) a further suite also waits until free
+memory covers it plus what the running suites have yet to grow into. Other big runs go ahead of a suite waiting for that. A run that
 waits RUNNER_POOL_WAIT_MAX seconds (default 1800) gives up with exit 75.
 
 Nodes, other machines reached by ssh, take whole checks that only read the tree (npm run type-check / lint / test, vitest run
@@ -126,6 +127,10 @@ BIG = max(1, min(SHARED, env_int("RUNNER_POOL_BIG", 3)))
 WAIT_MAX = env_int("RUNNER_POOL_WAIT_MAX", 1800)
 MEM_MIN = env_int("RUNNER_POOL_MEM_MIN", 15)
 SUITES = max(1, env_int("RUNNER_POOL_SUITES", 1))
+try:  # GiB a whole suite reaches here; with it, a further suite starts only when memory has room for it
+    SUITE_MEM = max(0.0, float(os.environ.get("RUNNER_POOL_SUITE_MEM", "0") or 0))
+except ValueError:
+    SUITE_MEM = 0.0
 SUITE_FDS = []  # suite locks this run holds until it exits
 SERVICES = os.environ.get("RUNNER_POOL_SERVICE_PATTERN", "")
 POLL = 2
@@ -687,13 +692,64 @@ def suites_full():
     return all(not is_free(suite_path(i)) for i in range(SUITES))
 
 
+def mem_available():
+    """Bytes the system can hand out without swapping, or None: MemAvailable on Linux; free plus inactive pages on
+    macOS, as psutil counts it (vm_stat's free count already leaves out speculative pages)."""
+    try:
+        if sys.platform == "darwin":
+            out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5).stdout
+            pages = lambda k: int(re.search(rf"Pages {k}:\s+(\d+)", out).group(1))
+            return (pages("free") + pages("inactive")) * int(re.search(r"page size of (\d+)", out).group(1))
+        info = dict(l.split(":", 1) for l in open("/proc/meminfo"))
+        return int(info["MemAvailable"].split()[0]) * 1024
+    except Exception:
+        return None
+
+
+def tree_rss(pid):
+    """Resident bytes of a process and everything it started."""
+    try:
+        rows = [l.split() for l in subprocess.run(["ps", "-Ao", "pid=,ppid=,rss="], capture_output=True, text=True,
+                                                  timeout=5).stdout.splitlines()]
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    kids, rss = {}, {}
+    for r in rows:
+        if len(r) == 3 and all(x.isdigit() for x in r):
+            kids.setdefault(int(r[1]), []).append(int(r[0]))
+            rss[int(r[0])] = int(r[2]) * 1024
+    total, todo = 0, [pid]
+    while todo:
+        p = todo.pop()
+        total += rss.get(p, 0)
+        todo += kids.get(p, [])
+    return total
+
+
+def suite_room():
+    """Why memory has no room for one more whole suite, or None. Like a Kubernetes memory request: a running suite
+    counts at RUNNER_POOL_SUITE_MEM until it uses that much (a suite grows after it starts), and a new one needs that
+    much on top. The first suite here always starts."""
+    if SUITE_MEM <= 0:
+        return None
+    pids = [(holder(suite_path(i)) or {}).get("pid") for i in range(SUITES) if not is_free(suite_path(i))]
+    pids = [p for p in pids if p]
+    avail = mem_available() if pids else None
+    if avail is None:
+        return None
+    gib = 1 << 30
+    need = SUITE_MEM * gib + sum(max(0, SUITE_MEM * gib - tree_rss(p)) for p in pids)
+    return None if avail >= need else f"memory for another whole suite ({avail / gib:.1f} GiB free, {need / gib:.1f} needed)"
+
+
 def head_of(q):
-    """The first queued big run that can go now: one waiting for a suite lock while they are all taken is skipped."""
+    """The first queued big run that can go now: one waiting for a suite slot while none is free, or while memory
+    has no room for another suite, is skipped."""
     full = None
     for p in q:
         if (holder(p) or {}).get("suite"):
             if full is None:
-                full = suites_full()
+                full = suites_full() or suite_room() is not None
             if full:
                 continue
         return p
@@ -802,11 +858,14 @@ def acquire_tokens(need, label, remote=None):
                 allowed = head_of(q) == qpath
                 reason = "earlier big runs"
                 if suite and not SUITE_FDS:
-                    sfd = next((fd for fd in (try_lock(suite_path(i)) for i in range(SUITES)) if fd is not None), None) if allowed else None
+                    room = suite_room()
+                    sfd = next((fd for fd in (try_lock(suite_path(i)) for i in range(SUITES)) if fd is not None), None) if allowed and not room else None
                     if sfd is not None:
                         mark(sfd, label, need)
                         SUITE_FDS.append(sfd)
                         mark(qfd, label, need, node=remote is not None, suite=False)
+                    elif room:
+                        allowed, reason = False, room
                     elif allowed or suites_full():
                         allowed, reason = False, "another whole test suite running here"
             else:
