@@ -1,5 +1,5 @@
 """Run: python3 -m unittest discover -s plugins/runner-pool/tests"""
-import json, os, shlex, subprocess, sys, tempfile, threading, time, unittest
+import json, os, shlex, shutil, subprocess, sys, tempfile, threading, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUARD = os.path.join(ROOT, "hooks", "guard.py")
@@ -1263,6 +1263,17 @@ class VitestProgressTest(unittest.TestCase):
             with self.subTest(cmd=cmd, env=env):
                 os.makedirs(os.path.join(project, "sub"), exist_ok=True)
                 self.assertEqual(self.vitest(cmd, project, **env)[0], args)
+
+    def test_a_copy_of_the_script_without_its_helper_files_leaves_vitest_alone(self):
+        project = vitest_project(os.path.join(self.dir, "p"))
+        lone = os.path.join(self.dir, "lone")
+        os.makedirs(lone)
+        shutil.copy(RUN, os.path.join(lone, "runner-pool"))  # as an older cache dir gets only the script
+        shutil.copy(os.path.join(os.path.dirname(RUN), "..", "hooks", "guard.py"), lone)
+        p = subprocess.run([os.path.join(lone, "runner-pool"), "node_modules/.bin/vitest run a.test.ts"], cwd=project,
+                           capture_output=True, text=True, env=dict(self.env, AI_AGENT="claude"), timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout.strip().splitlines()[-1])["args"], ["run", "a.test.ts"])
 
     def test_npm_test_prints_the_script_line_it_always_printed(self):
         project = vitest_project(os.path.join(self.dir, "p"))

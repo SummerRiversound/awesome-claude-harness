@@ -585,8 +585,8 @@ def vitest_calls(text, cwd, tty):
 def vitest_env(argv, progress):
     """What the run's environment needs for the reporter to join each vitest call in it, or {}."""
     calls = vitest_calls(argv[0] if len(argv) == 1 else shlex.join(argv), os.getcwd(), sys.stdin.isatty())
-    if not calls or '"' in PRELOAD:
-        return {}
+    if not calls or '"' in PRELOAD or not (os.path.isfile(PRELOAD) and os.path.isfile(REPORTER)):
+        return {}  # a copy of this script without its two helper files must not make node fail to start
     spec = json.dumps([{"args": a, "fallback": f} for a, f, _ in calls])
     try:
         p = subprocess.run(["node", "--input-type=module", "-e", PROBE, spec, REPORTER], cwd=os.path.realpath(calls[0][2]),
