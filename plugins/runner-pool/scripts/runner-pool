@@ -194,13 +194,44 @@ def tok(i):
     return f"{DIR}/tok{i}.lock"
 
 
+def pieces(label):
+    """The command split at ;, &&, ||, | and newlines outside quotes. A | or ; inside a quoted argument (a commit
+    message, an rg pattern such as "^\\[|npm warn") is part of that argument, not a step that runs npm."""
+    out, cur, q, i = [], [], None, 0
+    while i < len(label):
+        c = label[i]
+        if q:
+            cur.append(c)
+            if c == "\\" and q == '"' and i + 1 < len(label):
+                cur.append(label[i + 1])
+                i += 1
+            elif c == q:
+                q = None
+        elif c == "\\" and i + 1 < len(label):
+            cur.append(label[i:i + 2])
+            i += 1
+        elif c in "'\"":
+            q = c
+            cur.append(c)
+        elif c in ";|\n" or label.startswith("&&", i):
+            out.append("".join(cur))
+            cur = []
+            if label.startswith(("&&", "||"), i):
+                i += 1
+        else:
+            cur.append(c)
+        i += 1
+    out.append("".join(cur))
+    return out
+
+
 def need_of(label):
     """Tokens the command needs, from its text."""
     s = os.environ.get("RUNNER_POOL_SIZE", "").lower()
     if s in ("small", "big"):
         return 1 if s == "small" else BIG
     label = CHANGED.sub(" changed-files.list ", label)
-    segs = [NOT_FILTER.sub(" ", re.sub(r"\d?>>?&?\s*\S+", "", x)) for x in re.split(r"&&|\|\||;|\|", label)]
+    segs = [NOT_FILTER.sub(" ", re.sub(r"\d?>>?&?\s*\S+", "", x)) for x in pieces(label)]
     explicit = [int(n) for x in segs for m in [TAKES_WORKERS.search(x)] if m for n in WORKERS.findall(x[m.end():])]
     if explicit:
         return max(1, min(SHARED, max(explicit)))
@@ -422,7 +453,7 @@ def log_of(label):
     """The absolute path the heavy step of the command writes its output to, or None: the redirection on the first
     step that runs a tool, else on any step, resolved against the directory that step runs in."""
     cwd, found = os.getcwd(), []
-    for x in re.split(r"&&|\|\||;|\||\n", label):
+    for x in pieces(label):
         w = x.split()
         if w[:1] == ["cd"] and len(w) > 1:
             cwd = os.path.join(cwd, os.path.expanduser(w[1].strip("'\"")))
@@ -683,7 +714,7 @@ def is_suite(label, need):
     if need <= 1:
         return False
     label = CHANGED.sub(" changed-files.list ", label)
-    segs = [NOT_FILTER.sub(" ", re.sub(r"\d?>>?&?\s*\S+", "", x)) for x in re.split(r"&&|\|\||;|\||\n", label)]
+    segs = [NOT_FILTER.sub(" ", re.sub(r"\d?>>?&?\s*\S+", "", x)) for x in pieces(label)]
     return any(RUNNER.search(x) and not FILTER.search(x) and not RELATED.search(x) and runs_a_tool(x) for x in segs)
 
 
