@@ -42,4 +42,17 @@ The Processes tab shows the processes of this Mac or of one node (picked by its 
 - A process's menu (press, right-click or long-press): what it is (its owner, whether it is starting up, bursting, busy all along or holding memory, and whether it has left its agent's tree), stop with TERM, and force stop with KILL once TERM was ignored. Each asks to confirm; Paseo itself, the system and other users' processes cannot be stopped. The daemon checks again, at that moment, that the PID is still the same process.
 - A run whose runner-pool wrapper has exited but whose test or build processes are still running shows as left over, with one button that stops them.
 
-It reads local files and runs runner-pool and `ps` (and `lsof` for a few processes) only; it sends nothing anywhere, and signals only a run you cancel or stop or a process you stop. Checking a node opens one ssh connection to it, which also carries the stop signals you confirm; it only connects to hosts in the node file.
+The Ports & services tab shows what listens on this Mac or one node, read every five seconds while the tab is open:
+
+- Running apps: each listener grouped by who it works for (agent, runner-pool run, container, Paseo, the system), its ports as chips coloured by who can reach them (every interface, one interface, or this machine only).
+- Every port in a sortable table with search and a scope filter; IPv4 and IPv6 binds of one process are one row. A container's published port names the container; a port runner-pool forwards between this Mac and a node over ssh is marked on both sides.
+- A port's menu: open or copy `localhost:<port>`, what the process is, and stop it, with the same confirm and checks as the Processes tab.
+
+The Docker tab shows the containers, disk use and images of this Mac or one node, every ten seconds while open:
+
+- Containers grouped by compose project (Testcontainers and hand-started ones apart), with state, image, published ports (press one to see it in Ports), CPU, memory and uptime.
+- A container's menu: logs (last 200 lines, copy, refresh), start, stop, restart, remove a stopped one; the daemon checks at that moment that the id still names the container you saw.
+- Disk use per kind with what is reclaimable, removing stopped containers or untagged images, and the images by size with untagged ones flagged. Volumes are never touched and nothing runs `prune -a`.
+- When the engine is down on this Mac, a button opens Docker, OrbStack or Rancher Desktop, whichever is installed. `docker` is looked up on PATH and in the usual install places.
+
+It reads local files and runs runner-pool, `ps`, `lsof`, `ss` and `docker` only; it sends nothing anywhere, and signals only a run you cancel or stop or a process you stop. Checking a node opens one ssh connection to it, which also carries the stop signals you confirm; it only connects to hosts in the node file.

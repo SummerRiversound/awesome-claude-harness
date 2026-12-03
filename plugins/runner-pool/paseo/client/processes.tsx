@@ -7,26 +7,26 @@ import {
   type Group, type MachineId, type Proc, procExplainRpc, procListRpc, procReapRpc, procSignalRpc, type SignalOutput,
   type SortKey, type Verdict, agentSlots,
 } from '../shared/processes'
-import { type Ctx, dur, KIND_ICON, fmtBytes, kindColor, level, luminance, NUM, PALETTE, Panel, Segmented, Tip, Title, toneColor, Why } from './kit'
+import { type Ctx, dur, KIND_ICON, fmtBytes, kindColor, level, LiveToggle, luminance, MachinePicker, NUM, PALETTE, Panel, Segmented, Tip, Title, toneColor, Why } from './kit'
 import type { TabProps } from './tabs'
 
 const PAGE = 50
 const ARM_MS = 6_000
 
 // react-native-web adds `hovered` to the Pressable state; native types leave it out.
-const hov = (st: object) => !!(st as { hovered?: boolean }).hovered
+export const hov = (st: object) => !!(st as { hovered?: boolean }).hovered
 
-type P = Ctx & { slot: Map<string, number> }
+export type P = Ctx & { slot: Map<string, number> }
 
 /** Runs wear their kind's colour (as the overview does), leftovers the warning colour, agents their slot; the rest stay grey. */
-function colorOf(x: P, g: Pick<Group, 'id' | 'kind' | 'runKind'>): { color: string; opacity: number } {
+export function colorOf(x: P, g: Pick<Group, 'id' | 'kind' | 'runKind'>): { color: string; opacity: number } {
   if (g.kind === 'run') return { color: kindColor(x, g.runKind ?? 'other'), opacity: 1 }
   if (g.kind === 'leftover') return { color: x.c.statusWarning, opacity: 1 }
   if (g.kind === 'agent') return { color: PALETTE[x.slot.get(g.id) ?? 0][x.dark ? 1 : 0], opacity: 1 }
   return { color: x.c.foregroundMuted, opacity: g.kind === 'paseo' ? 0.85 : g.kind === 'os' ? 0.5 : 0.28 }
 }
 
-function nameOf(x: P, g: Group | undefined): string {
+export function nameOf(x: P, g: Group | undefined): string {
   if (!g) return ''
   const kind = x.t(`kind.${g.runKind ?? 'other'}`)
   if (g.kind === 'agent') return g.label ? x.t('procs.g.agent', { title: g.label }) : x.t('procs.g.agentNoTitle', { id: g.id.slice(6, 14) })
@@ -37,7 +37,7 @@ function nameOf(x: P, g: Group | undefined): string {
 const pctText = (v: number | null) => (v == null ? '–' : `${v >= 10 ? Math.round(v) : v.toFixed(1)}%`)
 const cores = (v: number) => (v >= 10 ? String(Math.round(v)) : v.toFixed(1))
 
-function Swatch({ x, g, size = 10 }: { x: P; g: Group | undefined; size?: number }) {
+export function Swatch({ x, g, size = 10 }: { x: P; g: Group | undefined; size?: number }) {
   const s = g ? colorOf(x, g) : { color: x.c.border, opacity: 1 }
   if (g?.kind === 'run' || g?.kind === 'leftover') {
     return <Icon name={g.kind === 'leftover' ? 'TriangleAlert' : KIND_ICON[g.runKind ?? 'other']} size={size + 3} color={s.color} />
@@ -97,7 +97,7 @@ function StackBar({ x, label, value, why, groups, of, total, picked, onPick }: {
 }
 
 /** A two-step button: the first press arms it, the second acts; it disarms itself after a few seconds. */
-function ArmButton({ x, label, armed: armedLabel, onConfirm, icon = 'Square' }: { x: P; label: string; armed: string; onConfirm: () => void; icon?: string }) {
+export function ArmButton({ x, label, armed: armedLabel, onConfirm, icon = 'Square' }: { x: P; label: string; armed: string; onConfirm: () => void; icon?: string }) {
   const [armed, setArmed] = useState(false)
   useEffect(() => {
     if (!armed) return
@@ -161,7 +161,7 @@ function Legend({ x, groups, picked, onPick, onReap, compact }: { x: P; groups: 
   )
 }
 
-function Chip({ x, on, label, g, onPress }: { x: P; on: boolean; label: string; g?: Group; onPress: () => void }) {
+export function Chip({ x, on, label, g, onPress }: { x: P; on: boolean; label: string; g?: Group; onPress: () => void }) {
   return (
     <Pressable accessibilityRole="button" accessibilityState={{ selected: on }} onPress={onPress}
       style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999,
@@ -309,7 +309,7 @@ function RowMenu({ x, m, termed, onClose, onAsk, onExplain, onSignal }: {
 const CONCERN_TONE = { none: 'good', watch: 'warn', act: 'bad' } as const
 
 /** The answer to "What is this?": how worried to be, one headline, the evidence, and what to do. */
-function VerdictCard({ x, v, onDismiss }: { x: P; v: Verdict; onDismiss: () => void }) {
+export function VerdictCard({ x, v, onDismiss }: { x: P; v: Verdict; onDismiss: () => void }) {
   const mem = fmtBytes(v.rss)
   const kind = x.t(`kind.${v.runKind ?? 'other'}`)
   const head = !v.found ? x.t('procs.head.gone', { pid: v.pid }) : x.t(`procs.head.${v.kind === 'leftover' ? 'leftover' : v.state}`, { name: v.name, mem })
@@ -354,7 +354,7 @@ function VerdictCard({ x, v, onDismiss }: { x: P; v: Verdict; onDismiss: () => v
   )
 }
 
-function Notice({ x, tone, text, onDismiss }: { x: P; tone: 'good' | 'warn' | 'bad'; text: string; onDismiss: () => void }) {
+export function Notice({ x, tone, text, onDismiss }: { x: P; tone: 'good' | 'warn' | 'bad'; text: string; onDismiss: () => void }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: x.c.surface2 }}>
       <Icon name={tone === 'good' ? 'CircleCheck' : tone === 'warn' ? 'TriangleAlert' : 'OctagonX'} size={14} color={toneColor(x.c, tone)} />
@@ -366,7 +366,7 @@ function Notice({ x, tone, text, onDismiss }: { x: P; tone: 'good' | 'warn' | 'b
   )
 }
 
-function outcomeText(x: P, p: Proc, sig: 'TERM' | 'KILL', r: SignalOutput): { tone: 'good' | 'warn' | 'bad'; text: string } {
+export function outcomeText(x: P, p: Proc, sig: 'TERM' | 'KILL', r: SignalOutput): { tone: 'good' | 'warn' | 'bad'; text: string } {
   const a = { pid: p.pid, name: p.name }
   switch (r.outcome) {
     case 'exited': return { tone: 'good', text: x.t('procs.out.exited', a) }
@@ -444,21 +444,8 @@ export function ProcessesTab({ c, t, compact }: TabProps) {
 
   const head: ReactNode = (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, maxWidth: '100%' }}>
-        <Segmented x={x} value={machine} onChange={m => { setMachine(m); setGroup(null); setVerdict(null); setLimit(PAGE) }}
-          options={[{ value: 'mac', label: t('procs.mac'), icon: 'Monitor' }, ...nodes.map(h => ({ value: h, label: h, icon: 'Server' }))]} />
-      </ScrollView>
-      <Pressable accessibilityRole="button" onPress={() => setPaused(p => !p)}
-        style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, borderWidth: 1, borderColor: c.border }}>
-        <Icon name={paused ? 'Play' : 'Pause'} size={13} color={c.foregroundMuted} />
-        <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{t(paused ? 'live.resume' : 'live.pause')}</Text>
-      </Pressable>
-      {!paused && !menu ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: c.statusSuccess }} />
-          <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{t('live.on')}</Text>
-        </View>
-      ) : null}
+      <MachinePicker x={x} value={machine} nodes={nodes} onChange={m => { setMachine(m); setGroup(null); setVerdict(null); setLimit(PAGE) }} />
+      <LiveToggle x={x} paused={paused} held={!!menu} onToggle={() => setPaused(p => !p)} />
     </View>
   )
 
