@@ -234,12 +234,13 @@ def git_heavy(w, cwd):
                 return False
             i += 1
         i += 1
-    if i >= len(w) or w[i] not in ("commit", "push"):
+    # A push is never heavy, whatever its pre-push hook runs: it is short and blocks the work after it.
+    if i >= len(w) or w[i] != "commit":
         return False
-    sub, rest = w[i], w[i + 1:]
-    if "--no-verify" in rest or (sub == "commit" and any(re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", a) for a in rest)):
+    rest = w[i + 1:]
+    if "--no-verify" in rest or any(re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", a) for a in rest):
         return False
-    return hook_installed(cwd, "pre-commit" if sub == "commit" else "pre-push")
+    return hook_installed(cwd, "pre-commit")
 
 
 def wrapped(seg):
@@ -382,7 +383,7 @@ def deny(seg):
         "so runs do not starve each other. Rerun it through the wrapper, keeping `cd` outside: "
         f"`cd <dir> && {run} -- <command and args>`, or one quoted shell string: `{run} '<cmd> && <cmd>'`. "
         f"A script file that runs them goes through it whole: `{run} bash <file> <args>`. "
-        "A whole suite, build or hook-running push takes 3 tokens and 3 workers; a run narrowed to files or a "
+        "A whole suite or build takes 3 tokens and 3 workers; a run narrowed to files or a "
         "name filter (-t, -k, a test file path, file::test), a commit, or a linter on named files takes 1, "
         "so narrow it when that is all you need. "
         "It may wait for tokens before it starts, so give the Bash call timeout 7200000; for a whole suite or "
