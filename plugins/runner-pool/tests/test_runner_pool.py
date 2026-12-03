@@ -1231,8 +1231,8 @@ class ScriptStepsTest(unittest.TestCase):
         git("remote", "add", "origin", os.path.join(self.dir, "remote.git"))
         make_hook(os.path.join(self.dir, ".git", "hooks", "pre-push"), hook)
 
-    def push(self):
-        return subprocess.Popen([RUN, "git push -q origin HEAD:main"], cwd=self.dir, env=self.env,
+    def push(self, cmd="git push -q origin HEAD:main"):
+        return subprocess.Popen([RUN, cmd], cwd=self.dir, env=self.env,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
 
     def test_a_push_starts_at_once_and_only_its_hooks_check_waits(self):
@@ -1249,6 +1249,30 @@ class ScriptStepsTest(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0, err)  # the hook's check failed, so the push did
         with open(os.path.join(self.tokens, "runs.jsonl")) as f:
             self.assertEqual([json.loads(l)["cmd"] for l in f], ["vitest run"])
+
+    def test_a_commit_chained_before_a_push_starts_at_once_too(self):
+        self.push_repo("#!/bin/sh\necho hook > hook.txt\nvitest run\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = self.push('git -c user.name=t -c user.email=t@t commit -q --allow-empty -m y && echo "sent=$?" '
+                      '&& git push -q origin HEAD:main > push.log 2>&1')
+        try:
+            self.assertTrue(self.appears("hook.txt", 5))  # the commit and the push ran; only the hook's check waits
+            self.assertFalse(self.appears("vitest.txt", 1.5))
+        finally:
+            for fd in held:
+                os.close(fd)
+        p.communicate(timeout=30)
+
+    def test_a_chain_with_a_cd_before_a_push_waits_whole(self):
+        self.push_repo("#!/bin/sh\necho hook > hook.txt\nvitest run\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = self.push("cd . && git push -q origin HEAD:main")
+        try:
+            self.assertFalse(self.appears("hook.txt", 1.5))
+        finally:
+            for fd in held:
+                os.close(fd)
+        p.communicate(timeout=30)
 
     def test_a_push_whose_hook_calls_a_check_by_path_waits_whole(self):
         self.push_repo(f"#!/bin/sh\necho hook > hook.txt\n{self.bin}/vitest run\n")
