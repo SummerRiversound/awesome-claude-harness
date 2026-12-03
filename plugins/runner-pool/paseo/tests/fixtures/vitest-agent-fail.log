@@ -1,0 +1,31 @@
+
+ RUN  v4.1.12 /work/demo
+
+ ❯ src/math.test.js (2 tests | 1 failed) 7ms
+   × breaks 5ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/math.test.js > breaks
+AssertionError: expected 2 to be 3 // Object.is equality
+
+- Expected
++ Received
+
+- 3
++ 2
+
+ ❯ src/math.test.js:2:38
+      1| test("adds", () => { expect(1 + 1).toBe(2) })
+      2| test("breaks", () => { expect(1 + 1).toBe(3) })
+       |                                      ^
+      3|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 1 passed | 1 skipped (3)
+      Tests  1 failed | 2 passed | 2 skipped (5)
+   Start at  10:56:23
+   Duration  117ms (transform 26ms, setup 0ms, import 45ms, tests 8ms, environment 0ms)
+

@@ -521,6 +521,31 @@ class StatusJsonTest(unittest.TestCase):
         d = json.loads(subprocess.run([RUN, "--status", "--json"], capture_output=True, text=True, env=env).stdout)
         self.assertEqual((d["wait_max"], d["small_lane"], d["big"]), (1800, 2, 1))  # 3 tokens: 2 lane, 1 shared
 
+    def test_a_run_names_the_file_its_output_goes_to(self):
+        import importlib.machinery, importlib.util
+        loader = importlib.machinery.SourceFileLoader("runner_pool_script", RUN)
+        rp = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(rp)
+        here = os.getcwd()
+        for label, log in [("npm test > out.log 2>&1", "out.log"), ("npx vitest run >> /tmp/a/v.log", "/tmp/a/v.log"),
+                           ("uv run pytest -q &> logs/p.log", "logs/p.log"), ("echo start > note.txt; npm test 1> t.log", "t.log"),
+                           ("cd web && npm test > ../t.log; echo done", "t.log"), ("cd web && npm test > t.log", "web/t.log"),
+                           ("npm test 2>&1 | tail -5", None), ("npm test 2> err.log", None), ("npm test > /dev/null", None)]:
+            with self.subTest(label=label):
+                self.assertEqual(rp.log_of(label), log and os.path.join(here, log))
+
+    def test_status_json_passes_a_running_runs_log_through(self):
+        p = subprocess.Popen([RUN, "sleep 3 > out.log 2>&1"], cwd=self.dir, env=self.env)
+        try:
+            for _ in range(50):
+                d = json.loads(self.status("--json"))
+                if d["holders"]:
+                    break
+                time.sleep(0.1)
+            self.assertEqual([h["log"] for h in d["holders"]], [os.path.join(os.path.realpath(self.dir), "out.log")])
+        finally:
+            p.wait()
+
     def test_plain_status_stays_text(self):
         out = self.status()
         self.assertRegex(out.splitlines()[0], r"^cores \d+, tokens 3 ")
@@ -859,6 +884,33 @@ class RemoteTest(unittest.TestCase):
                     break
                 time.sleep(0.1)
             self.assertEqual([w["node"] for w in waiting], [True])
+        finally:
+            p.terminate()
+            p.wait(10)
+            for fd in held:
+                os.close(fd)
+
+    def test_a_run_on_the_node_names_its_output_file_here(self):
+        with open(os.path.join(self.repo, "check.js"), "w") as f:
+            f.write("setTimeout(() => {}, 4000)\n")  # long enough to be seen running
+        tokens = os.path.join(self.tmp, "tokens")
+        os.makedirs(tokens, exist_ok=True)
+        held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(3)]
+        with open(self.conf, "w") as f:
+            f.write("node slots=1\n")
+        env = self.env_for(RUNNER_POOL_TOKENS="3", RUNNER_POOL_BIG="2", RUNNER_POOL_SMALL_LANE="0", RUNNER_POOL_MEM_MIN="0",
+                           RUNNER_POOL_WAIT_MAX="30", PATH=f"{self.bin}:{os.environ['PATH']}")
+        p = subprocess.Popen([RUN, "npm run type-check > out.txt 2>&1"], cwd=self.repo, env=env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            running = []
+            for _ in range(200):
+                running = json.loads(subprocess.run([RUN, "--status", "--json"], capture_output=True, text=True,
+                                                    env=env).stdout)["nodes"][0]["running"]
+                if running:
+                    break
+                time.sleep(0.1)
+            self.assertEqual([r["log"] for r in running], [os.path.join(self.repo, "out.txt")])
         finally:
             p.terminate()
             p.wait(10)

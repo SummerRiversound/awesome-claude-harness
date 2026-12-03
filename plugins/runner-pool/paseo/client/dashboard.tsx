@@ -6,7 +6,7 @@ import type { NodeState, Span, StatusView } from '../shared/status'
 import { packRows, pct, situation } from '../shared/view'
 import {
   Chart, type Colors, ContextMenu, etaText, type Ctx, KINDS, type MenuItem, Meter, NUM, PALETTE, Panel, Pill, type Point, pointOf, RunTip, type T, TONE_ICON, Tip, type Tone, Title, Why, KindBadge,
-  dur, inkOn, kindColor, KIND_ICON, level, luminance, project, Segmented, toneColor,
+  dur, inkOn, kindColor, KIND_ICON, level, luminance, ProgressStrip, project, Segmented, toneColor,
 } from './kit'
 
 /** Opens the run's context menu at a point. */
@@ -46,6 +46,7 @@ function Slots({ x, total, runs, width, label, why, onMenu, dense }: {
                 <Icon name={KIND_ICON[s.kind]} size={dense ? 13 : 14} color={inkOn(bg)} />
                 {!dense && (width(s) > 1 || total <= 4) ? <Text numberOfLines={1} style={{ flex: 1, color: inkOn(bg), fontSize: 12, fontWeight: '600' }}>{x.t(`kind.${s.kind}`)}</Text> : null}
                 {!dense && width(s) > 1 && s.eta && !s.eta.over ? <Text numberOfLines={1} style={{ color: inkOn(bg), fontSize: 11, opacity: 0.85, ...NUM }}>{dur(x, s.eta.hi)}</Text> : null}
+                <ProgressStrip s={s} ink={inkOn(bg)} />
               </View>
             </Tip>
           )

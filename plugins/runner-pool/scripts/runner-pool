@@ -371,10 +371,28 @@ def is_free(path):
     return True
 
 
+# Where a step's stdout goes: `> f`, `>> f`, `1> f`, `&> f` (not `2> f` or `>&2`).
+STDOUT_TO = re.compile(r"(?<![\d>&])(?:&|1)?>>?(?![&>])\s*([^\s;&|<>()]+)")
+
+
+def log_of(label):
+    """The absolute path the heavy step of the command writes its output to, or None: the redirection on the first
+    step that runs a tool, else on any step, resolved against the directory that step runs in."""
+    cwd, found = os.getcwd(), []
+    for x in re.split(r"&&|\|\||;|\||\n", label):
+        w = x.split()
+        if w[:1] == ["cd"] and len(w) > 1:
+            cwd = os.path.join(cwd, os.path.expanduser(w[1].strip("'\"")))
+        m = STDOUT_TO.findall(x)
+        if m and not m[-1].startswith("/dev/"):
+            found.append((not TOOL.search(re.sub(r"\d?>>?&?\s*\S+", "", x)), os.path.join(cwd, os.path.expanduser(m[-1].strip("'\"")))))
+    return os.path.normpath(min(found, key=lambda f: f[0])[1]) if found else None
+
+
 def mark(fd, label, need, **extra):
     os.ftruncate(fd, 0)
     os.pwrite(fd, json.dumps({"pid": os.getpid(), "cwd": os.getcwd(), "cmd": label[:160], "tokens": need,
-                              "since": time.strftime("%H:%M:%S"), **extra}).encode(), 0)
+                              "since": time.strftime("%H:%M:%S"), "log": log_of(label), **extra}).encode(), 0)
 
 
 def mem_free():
@@ -607,7 +625,7 @@ def status(as_json=False):
             "cores": CORES, "tokens": TOKENS, "tokens_in_use": used, "tokens_free": TOKENS - used,
             "big": BIG, "small": 1, "small_lane": LANE, "wait_max": WAIT_MAX, "mem_min": MEM_MIN, "load": list(load), "mem_free": m,
             "holders": [{"pid": h.get("pid"), "tokens": h.get("tokens", h["held"]), "held": h["held"], "cmd": h.get("cmd"),
-                         "cwd": h.get("cwd"), "since": h.get("since")} for h in hs],
+                         "cwd": h.get("cwd"), "since": h.get("since"), "log": h.get("log")} for h in hs],
             "waiting": [{"pid": h.get("pid"), "tokens": h.get("tokens"), "cmd": h.get("cmd"), "cwd": h.get("cwd"),
                          "since": h.get("since"), "node": bool(h.get("node"))} for h in waiting],
             "services": services, "nodes": nodes_status(), "runs_log": RUNS}))
@@ -647,7 +665,8 @@ def nodes_status():
     conf = nodes()
     out = []
     for n in conf:
-        running = [{"pid": h.get("pid"), "cmd": h.get("cmd"), "cwd": h.get("cwd"), "since": h.get("since"), "host": n["host"]}
+        running = [{"pid": h.get("pid"), "cmd": h.get("cmd"), "cwd": h.get("cwd"), "since": h.get("since"), "host": n["host"],
+                    "log": h.get("log")}
                    for i in range(n["slots"]) for p in [slot_path(n["host"], i)] if not is_free(p) for h in [holder(p) or {}]]
         out.append({"host": n["host"], "slots": n["slots"], "running": running, "down": node_down(n["host"]),
                     "load": None, "cores": None})
