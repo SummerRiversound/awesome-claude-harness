@@ -364,6 +364,31 @@ class TokenTest(unittest.TestCase):
         second = next(o for o in out if o[1] == "second")
         self.assertGreater(second[0], 0.8)  # waited for the first run although a token was free
 
+    def fake_sysctl(self, level):
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "sysctl"), "w") as f:
+            f.write(f"#!/bin/sh\necho {level}\n")
+        os.chmod(os.path.join(d, "sysctl"), 0o755)
+        return f"{d}:{os.environ['PATH']}"
+
+    def test_memory_pressure_waits_only_when_others_hold_tokens(self):
+        # macOS reports a high free percentage while it swaps; the kernel's pressure level is what says stop
+        for level, order in (("2", ["first", "second"]), ("1", ["second", "first"])):
+            took, out = self.parallel(["sleep 1.5; echo first", "echo second"], gap=0.4, RUNNER_POOL_SIZE="small",
+                                      RUNNER_POOL_MEM_MIN="1", PATH=self.fake_sysctl(level))
+            self.assertEqual([o[1] for o in out], order, level)
+
+    def test_only_one_whole_test_suite_runs_at_once(self):
+        # 6 tokens fit three runs of 2, but a suite grows after it starts: a second one waits, a build does not
+        took, out = self.parallel(["sleep 1.5; echo s1 # vitest", "sleep 1.5; echo s2 # vitest", "sleep 0.5; echo build"],
+                                  gap=0.3, RUNNER_POOL_SIZE="big", RUNNER_POOL_TOKENS="6")
+        self.assertEqual([o[1] for o in out], ["build", "s1", "s2"])  # build before s1: it did not queue behind s2
+
+    def test_a_related_run_is_not_a_whole_suite(self):
+        took, out = self.parallel(["sleep 1.5; echo a # vitest", "sleep 0.2; echo b # vitest related x.ts"],
+                                  gap=0.3, RUNNER_POOL_SIZE="big", RUNNER_POOL_TOKENS="6")
+        self.assertEqual([o[1] for o in out], ["b", "a"])
+
     def test_gives_up_after_wait_limit(self):
         out = []
         t = threading.Thread(target=self.go, args=("sleep 4", out), kwargs={"RUNNER_POOL_SIZE": "big", "RUNNER_POOL_BIG": "3"})

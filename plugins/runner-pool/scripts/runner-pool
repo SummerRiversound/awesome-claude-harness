@@ -28,7 +28,11 @@ RUNNER_POOL_SMALL_LANE tokens (default 2) are kept for 1-token runs: big runs ho
 and a small run takes a lane token whenever one is free. Big runs queue in arrival order and the
 first one collects tokens one by one, keeping what it has; with the lane full, a small run takes
 a shared token only while it leaves enough for that first big run. A new run also waits while
-free memory is under RUNNER_POOL_MEM_MIN percent (default 15) and someone else holds tokens. A run that
+free memory is under RUNNER_POOL_MEM_MIN percent (default 15; 0 turns both memory waits off) or the
+kernel reports memory pressure (macOS), and someone else holds tokens. A whole test suite (a big
+vitest, jest, pytest, mocha, go test or npm test run that is not `vitest related`) also waits while
+RUNNER_POOL_SUITES of them (default 1) run here: a suite grows after it starts, so the memory check
+at its start cannot tell. Other big runs go ahead of a suite waiting for that. A run that
 waits RUNNER_POOL_WAIT_MAX seconds (default 1800) gives up with exit 75.
 
 Nodes, other machines reached by ssh, take whole checks that only read the tree (npm run type-check / lint / test, vitest run
@@ -77,6 +81,8 @@ SHARED = TOKENS - LANE  # tokens 0..SHARED-1 are for any run, the rest only for 
 BIG = max(1, min(SHARED, env_int("RUNNER_POOL_BIG", 3)))
 WAIT_MAX = env_int("RUNNER_POOL_WAIT_MAX", 1800)
 MEM_MIN = env_int("RUNNER_POOL_MEM_MIN", 15)
+SUITES = max(1, env_int("RUNNER_POOL_SUITES", 1))
+SUITE_FDS = []  # suite locks this run holds until it exits
 SERVICES = os.environ.get("RUNNER_POOL_SERVICE_PATTERN", "")
 POLL = 2
 QUEUE = f"{DIR}/queue"
@@ -367,6 +373,47 @@ def mem_free():
         return None
 
 
+def mem_tight():
+    """Why memory says a new run should wait, or None. macOS's free percentage stays high while the machine
+    swaps hard, so its kernel pressure level counts too (warn or critical; no such key elsewhere)."""
+    if MEM_MIN <= 0:
+        return None
+    try:
+        level = int(subprocess.run(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"], capture_output=True,
+                                   text=True, timeout=5).stdout.strip() or 0)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        level = 0
+    if level >= 2:
+        return f"memory pressure ({'critical' if level >= 4 else 'warn'})"
+    m = mem_free()
+    return f"free memory ({m}% < {MEM_MIN}%)" if m is not None and m < MEM_MIN else None
+
+
+def is_suite(label, need):
+    return need > 1 and bool(RUNNER.search(label)) and not RELATED.search(label)
+
+
+def suite_path(i):
+    return f"{DIR}/suite{i}.lock"
+
+
+def suites_full():
+    return all(not is_free(suite_path(i)) for i in range(SUITES))
+
+
+def head_of(q):
+    """The first queued big run that can go now: one waiting for a suite lock while they are all taken is skipped."""
+    full = None
+    for p in q:
+        if (holder(p) or {}).get("suite"):
+            if full is None:
+                full = suites_full()
+            if full:
+                continue
+        return p
+    return None
+
+
 def all_tokens():
     """Every token file, also those of sessions configured with a larger pool."""
     return glob.glob(f"{DIR}/tok*.lock")
@@ -411,11 +458,11 @@ def queue():
     return live
 
 
-def join_queue(label, need, node=False):
+def join_queue(label, need, node=False, suite=False):
     os.makedirs(QUEUE, exist_ok=True)
     tmp = f"{QUEUE}/tmp-{os.getpid()}"
     fd = try_lock(tmp)
-    mark(fd, label, need, node=node)  # node: it may also take a free node slot
+    mark(fd, label, need, node=node, suite=suite)  # node: it may also take a free node slot; suite: it waits for a suite lock
     path = f"{QUEUE}/q-{time.time_ns():020d}-{os.getpid()}.lock"
     os.rename(tmp, path)  # appears in the queue already locked, so nobody takes it for stale
     return fd, path
@@ -446,8 +493,9 @@ def acquire_tokens(need, label, remote=None):
     """Local tokens as {index: fd}, or what `remote()` returned once it returned something. A check tries the tokens
     here first; while it waits, it takes a node slot when one frees and `remote()` judges the node quicker."""
     mine, qfd, qpath = {}, None, None
+    suite = is_suite(label, need)
     if need > 1:
-        qfd, qpath = join_queue(label, need, node=remote is not None)
+        qfd, qpath = join_queue(label, need, node=remote is not None, suite=suite)
     start, last = START, 0.0
     first = True
     try:
@@ -455,29 +503,38 @@ def acquire_tokens(need, label, remote=None):
             # Every check tries the tokens here first: a node is only worth it when this machine would make it wait.
             got = remote() if remote and not first else None
             if got:
-                for fd in mine.values():  # tokens it took while waiting for the rest go back to the pool
+                for fd in list(mine.values()) + SUITE_FDS:  # what it took while waiting goes back to the pool
                     os.close(fd)
+                SUITE_FDS.clear()
                 if last:
                     print(f"[runner-pool] got the remote node after {int(time.time() - start)}s", file=sys.stderr, flush=True)
                 return got
             q = queue()
             if need > 1:
-                allowed = bool(q) and q[0] == qpath
+                allowed = head_of(q) == qpath
                 reason = "earlier big runs"
+                if suite and not SUITE_FDS:
+                    sfd = next((fd for fd in (try_lock(suite_path(i)) for i in range(SUITES)) if fd is not None), None) if allowed else None
+                    if sfd is not None:
+                        mark(sfd, label, need)
+                        SUITE_FDS.append(sfd)
+                        mark(qfd, label, need, node=remote is not None, suite=False)
+                    elif allowed or suites_full():
+                        allowed, reason = False, "another whole test suite running here"
             else:
                 allowed, reason = True, "free tokens"
                 lane_free = any(is_free(tok(i)) for i in range(SHARED, TOKENS))
-                if q and not lane_free:  # leave the first big run the shared tokens it still needs
-                    h = holder(q[0]) or {}
+                head = head_of(q)
+                if head and not lane_free:  # leave the first big run the shared tokens it still needs
+                    h = holder(head) or {}
                     missing = h.get("tokens", BIG) - held_by(h.get("pid"))
                     free = sum(1 for i in range(SHARED) if is_free(tok(i)))
                     allowed = free - missing >= 1
                     reason = "tokens a waiting big run needs"
             if allowed and not mine:
-                m = mem_free()
-                others = any(not is_free(p) for p in all_tokens())
-                if m is not None and m < MEM_MIN and others:
-                    allowed, reason = False, f"free memory ({m}% < {MEM_MIN}%)"
+                tight = mem_tight()
+                if tight and any(not is_free(p) for p in all_tokens()):
+                    allowed, reason = False, tight
             if allowed:
                 reason = "free tokens"
                 for i in (range(SHARED) if need > 1 else reversed(range(TOKENS))):  # small runs try the lane first
