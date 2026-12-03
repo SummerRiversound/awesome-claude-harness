@@ -1,4 +1,4 @@
-import type { Kind, LoggedRun, Span, StatusView } from './status'
+import type { FileCount, Kind, LoggedRun, Span, StatusView } from './status'
 
 export type { Kind, Span }
 
@@ -32,7 +32,7 @@ export function sinceMs(since: string | null | undefined, now: number): number |
 }
 
 /** A lock file's entry as runner-pool --status --json prints it. */
-export interface Live { pid?: number | null; tokens?: number | null; held?: number | null; cmd?: string | null; cwd?: string | null; since?: string | null; node?: boolean; host?: string; log?: string | null }
+export interface Live { pid?: number | null; tokens?: number | null; held?: number | null; cmd?: string | null; cwd?: string | null; since?: string | null; node?: boolean; host?: string; log?: string | null; progress?: string | null; progress_now?: FileCount | null }
 
 /** Logged runs that ended inside the window, plus what runs and waits now, as timeline spans. */
 export function toSpans(
@@ -53,7 +53,7 @@ export function toSpans(
   const add = (h: Live, state: Span['state'], where: string) => {
     const at = sinceMs(h.since, now) ?? now
     const cmd = h.cmd ?? '?'
-    out.push({ queued: at, start: state === 'waiting' ? now : at, end: now, kind: kindOf(cmd), state, where, tokens: h.held ?? h.tokens ?? null, code: null, cmd, cwd: h.cwd ?? null, note: null, pid: h.pid ?? null, since: h.since ?? null, ...(state === 'waiting' ? { node: !!h.node } : { log: h.log ?? null }) })
+    out.push({ queued: at, start: state === 'waiting' ? now : at, end: now, kind: kindOf(cmd), state, where, tokens: h.held ?? h.tokens ?? null, code: null, cmd, cwd: h.cwd ?? null, note: null, pid: h.pid ?? null, since: h.since ?? null, ...(state === 'waiting' ? { node: !!h.node } : { log: h.log ?? null, progressFile: h.progress ?? null, progressNow: h.progress_now ?? null }) })
   }
   live.holders.forEach(h => add(h, 'running', 'local'))
   live.node.forEach(h => add(h, 'running', h.host ?? 'node'))

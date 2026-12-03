@@ -58,7 +58,7 @@ Every RUNNER_POOL_* setting can also go in ~/.config/runner-pool/settings (KEY=V
 run so a change reaches running sessions; the environment wins. RUNNER_POOL_SERVICE_PATTERN (a regex, unset by default) marks runs that use one shared service stack
 (fixed container names or ports); those also wait for a single machine-wide service lock.
 """
-import fcntl, glob, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
+import atexit, fcntl, glob, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 
 
 def load_settings():
@@ -400,10 +400,220 @@ def log_of(label):
     return os.path.normpath(min(found, key=lambda f: f[0])[1]) if found else None
 
 
+PROGRESS = {"file": None}  # where this run's vitest reporter keeps its file count, for the lock
+
+
 def mark(fd, label, need, **extra):
     os.ftruncate(fd, 0)
     os.pwrite(fd, json.dumps({"pid": os.getpid(), "cwd": os.getcwd(), "cmd": label[:160], "tokens": need,
-                              "since": time.strftime("%H:%M:%S"), "log": log_of(label), **extra}).encode(), 0)
+                              "since": time.strftime("%H:%M:%S"), "log": log_of(label), "progress": PROGRESS["file"],
+                              **extra}).encode(), 0)
+
+
+# A vitest run gets one more reporter, which prints nothing and keeps its test-file count in $RUNNER_POOL_PROGRESS. A
+# reporter named on the command line replaces vitest's own choice, so the run gets the reporters it would have had
+# anyway next to it: the ones the command names, else vitest's fallback when the config sets none; a call whose
+# reporters cannot be known gets none. The flags reach vitest through a preload (NODE_OPTIONS), not the command line:
+# npm prints the script line it runs, and the session's output stays as it was.
+REPORTER = os.path.join(os.path.dirname(os.path.realpath(__file__)), "vitest-progress.mjs")
+PRELOAD = os.path.join(os.path.dirname(os.path.realpath(__file__)), "vitest-preload.cjs")
+VITEST_CONFIGS = [f"{b}.{e}" for b in ("vitest.config", "vite.config") for e in ("ts", "mts", "cts", "js", "mjs", "cjs")]
+# vitest's fallback as its resolveConfig writes it: "default" (3.x, 4.0) or, from 4.1, "agent" inside an agent session.
+VITEST_FALLBACK = re.compile(r'if \(!resolved\.reporters\.length\) \{\s*resolved\.reporters\.push\(\[(isAgent \? "agent" : '
+                             r'"default"|"default"), \{\}\]\);\s*(?://[^\n]*\s*)?if \(process\.env\.GITHUB_ACTIONS === '
+                             r'"true"\) resolved\.reporters\.push\(\["github-actions", \{\}\]\);\s*\}')
+# Run in vitest's package folder, so std-env resolves as vitest's own import of it does. Given the calls
+# ([{args, fallback}]) and the reporter's path, prints what the preload reads: [{args, flags}]. Prints nothing when
+# std-env cannot be loaded, and the run goes without the reporter.
+PROBE = ("const [spec, ours] = process.argv.slice(1), calls = JSON.parse(spec);"
+         "const agent = calls.some(c => c.fallback === 'agent') && (await import('std-env')).isAgent;"
+         "const ci = process.env.GITHUB_ACTIONS === 'true' ? ['github-actions'] : [];"
+         "const names = c => [...(c.fallback ? [c.fallback === 'agent' && agent ? 'agent' : 'default', ...ci] : []), ours];"
+         "process.stdout.write(JSON.stringify(calls.map(c => ({ args: c.args, flags: names(c).map(n => '--reporter=' + n) }))))")
+LOCAL_IMPORT = re.compile(r"""(?:\bfrom|\bimport|\brequire)\s*\(?\s*(['"])(\.{1,2}/[^'"]+)\1""")
+# vitest options that stop a plain run: watching, an interactive UI, help, merged reports.
+VITEST_NOT_RUN = re.compile(r"(?:-w|--watch|-h|--help|-v|--version|--ui|--standalone|--merge-?[Rr]eports|--)(?:=|$)")
+STEP_PREFIX = re.compile(r"(?:[A-Za-z_]\w*=|g?timeout$|nice$)")
+
+
+def find_up(start, names):
+    """The first of `names` in `start` or the nearest folder above it that has one, as vitest finds its config."""
+    d = os.path.abspath(start)
+    while True:
+        hit = next((os.path.join(d, n) for n in names if os.path.exists(os.path.join(d, n))), None)
+        if hit or os.path.dirname(d) == d:
+            return hit
+        d = os.path.dirname(d)
+
+
+def sets_reporters(path, seen):
+    """Whether a config file, or a local file it imports, may set reporters: it names them, or cannot be read.
+    shortcut: a base config imported from a package is not read; follow bare imports if one turns up that sets them."""
+    if path in seen:
+        return False
+    seen.add(path)
+    try:
+        with open(path, errors="replace") as f:
+            text = f.read(512 * 1024)
+    except OSError:
+        return True
+    if len(seen) > 20 or re.search(r"\breporters\b", text):
+        return True
+    for m in LOCAL_IMPORT.finditer(text):
+        base = os.path.join(os.path.dirname(path), m.group(2))
+        stem = re.sub(r"\.[cm]?[jt]s$", "", base)
+        hit = next((c for c in [base] + [stem + "." + e for e in ("ts", "mts", "cts", "js", "mjs", "cjs", "json")]
+                    + [os.path.join(base, "index." + e) for e in ("ts", "js")] if os.path.isfile(c)), None)
+        if hit is None or sets_reporters(hit, seen):
+            return True
+    return False
+
+
+def vitest_fallback(pkg):
+    """'default' or 'agent' (agent inside an agent session, else default): what the vitest installed at `pkg` picks
+    when no reporter is set; None when its code does not read as either."""
+    found = set()
+    for path in glob.glob(os.path.join(pkg, "dist", "**", "*.js"), recursive=True):
+        try:
+            with open(path, errors="replace") as f:
+                text = f.read()
+        except OSError:
+            return None
+        if "if (!resolved.reporters.length)" in text:
+            m = VITEST_FALLBACK.search(text)
+            if not m or (m.group(1) != '"default"' and not re.search(r"import \{[^}]*\bisAgent\b[^}]*\} from 'std-env'", text)):
+                return None
+            found.add("default" if m.group(1) == '"default"' else "agent")
+    return found.pop() if len(found) == 1 else None
+
+
+def vitest_call(words, cwd):
+    """(vitest's arguments, the folder it runs in) for a command that runs vitest as `[VAR=x] [timeout N] [nice] [npx]
+    vitest …` or `npm test` / `npm run test…` whose script is a plain vitest call; else None. pnpm and yarn are left
+    out: whether they hand a script `--` or the flags after the name differs by tool and version."""
+    i = 0
+    while i < len(words) and STEP_PREFIX.match(words[i]):
+        i += 2 if words[i] in ("timeout", "gtimeout") else 3 if words[i] == "nice" and words[i + 1:i + 2] == ["-n"] else 1
+    w = words[i:]
+    w = w[1:] if w[:1] == ["npx"] else w
+    if w and re.fullmatch(r"(?:.*/)?(?:node_modules/\.bin/)?vitest", w[0]):
+        return w[1:], cwd
+    if w[:1] != ["npm"]:
+        return None
+    run_ = w[1:2] in (["run"], ["run-script"])
+    name = (w[2:3] if run_ else w[1:2]) or [""]
+    name, rest = name[0], w[3:] if run_ else w[2:]
+    if not (re.fullmatch(r"test\S*", name) if run_ else name in ("test", "t")) or rest[:1] not in ([], ["--"]):
+        return None
+    pkg = find_up(cwd, ["package.json"])
+    try:
+        with open(pkg) as f:
+            script = json.load(f)["scripts"]["test" if name == "t" else name]
+        sw = shlex.split(script) if not re.search(r"[|&;<>()$`\\\"'*?]", script) else []
+    except (TypeError, OSError, ValueError, KeyError):
+        return None
+    return (sw[1:] + rest[1:], os.path.dirname(pkg)) if sw[:1] == ["vitest"] else None
+
+
+def vitest_reporters(args, cwd, tty):
+    """(the fallback to keep, vitest's folder) for vitest's arguments: the fallback is None when the command names
+    reporters (ours goes next to them), else 'default' or 'agent'. None when this is not a run, or the config may set
+    reporters. `tty`: stdin is a terminal, where vitest with no command watches."""
+    sub = args[0] if args[:1] and not args[0].startswith("-") else None
+    if sub in ("watch", "dev", "list", "bench", "init") or (sub not in ("run", "related") and tty and "--run" not in args):
+        return None
+    named, root, config, i = [], cwd, None, 0
+    while i < len(args):
+        if VITEST_NOT_RUN.match(args[i]):
+            return None
+        key, eq, val = args[i].partition("=")
+        if key in ("--reporter", "--reporters", "-c", "--config", "-r", "--root"):
+            if not eq:
+                i += 1
+                val = args[i] if i < len(args) else None
+            if val is None:
+                return None
+            if key.startswith("--reporter"):
+                named.append(val)
+            elif key in ("-c", "--config"):
+                config = val
+            else:
+                root = os.path.join(cwd, val)
+        i += 1
+    pkg = find_up(cwd, [os.path.join("node_modules", "vitest")])
+    if not pkg or named:
+        return (None, pkg) if pkg else None
+    cfg = os.path.join(root, config) if config else find_up(root, VITEST_CONFIGS)
+    if config == "false" or (cfg and (not os.path.isfile(cfg) or sets_reporters(cfg, set()))):
+        return None
+    fallback = vitest_fallback(pkg)
+    return (fallback, pkg) if fallback else None
+
+
+def cmd_end(step):
+    """Where a step's command ends: at its first redirection, pipe or `&` outside quotes."""
+    quote = None
+    for i, ch in enumerate(step):
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch in "|<>&":
+            return i - 1 if i and step[i - 1].isdigit() and (i < 2 or step[i - 2].isspace()) else i
+    return len(step)
+
+
+def vitest_calls(text, cwd, tty):
+    """[(vitest's arguments, fallback, vitest's folder)] for each vitest call in this shell text that can take the
+    progress reporter, all from one vitest install."""
+    out = []
+    for step in (top_level_steps(text) or [])[::2]:
+        try:
+            words = shlex.split(step[:cmd_end(step)])
+        except ValueError:
+            continue
+        if words[:1] == ["cd"] and len(words) == 2:
+            cwd = os.path.join(cwd, os.path.expanduser(words[1]))
+            continue
+        call = vitest_call(words, cwd)
+        rep = call and vitest_reporters(call[0], call[1], tty)
+        if rep and (not out or out[0][2] == rep[1]):
+            out.append((call[0], *rep))
+    return out
+
+
+def vitest_env(argv, progress):
+    """What the run's environment needs for the reporter to join each vitest call in it, or {}."""
+    calls = vitest_calls(argv[0] if len(argv) == 1 else shlex.join(argv), os.getcwd(), sys.stdin.isatty())
+    if not calls or '"' in PRELOAD:
+        return {}
+    spec = json.dumps([{"args": a, "fallback": f} for a, f, _ in calls])
+    try:
+        p = subprocess.run(["node", "--input-type=module", "-e", PROBE, spec, REPORTER], cwd=os.path.realpath(calls[0][2]),
+                           capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    if p.returncode or not p.stdout.startswith("["):
+        return {}
+    return {"RUNNER_POOL_VITEST": p.stdout, "RUNNER_POOL_PROGRESS": progress,
+            "NODE_OPTIONS": f'{os.environ.get("NODE_OPTIONS", "")} --require "{PRELOAD}"'.strip()}
+
+
+def slot_base(plan, slot):
+    """A node slot's checkout, relative to the node's home."""
+    return f".cache/runner-pool-remote/{plan['repo']}/slot{slot}"
+
+
+def read_text(path):
+    with open(path) as f:
+        return f.read()
+
+
+def remove_quietly(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 
 
 def mem_free():
@@ -638,7 +848,7 @@ def status(as_json=False):
             "cores": CORES, "tokens": TOKENS, "tokens_in_use": used, "tokens_free": TOKENS - used,
             "big": BIG, "small": 1, "small_lane": LANE, "wait_max": WAIT_MAX, "mem_min": MEM_MIN, "load": list(load), "mem_free": m,
             "holders": [{"pid": h.get("pid"), "tokens": h.get("tokens", h["held"]), "held": h["held"], "cmd": h.get("cmd"),
-                         "cwd": h.get("cwd"), "since": h.get("since"), "log": h.get("log")} for h in hs],
+                         "cwd": h.get("cwd"), "since": h.get("since"), "log": h.get("log"), "progress": h.get("progress")} for h in hs],
             "waiting": [{"pid": h.get("pid"), "tokens": h.get("tokens"), "cmd": h.get("cmd"), "cwd": h.get("cwd"),
                          "since": h.get("since"), "node": bool(h.get("node"))} for h in waiting],
             "services": services, "nodes": nodes_status(), "runs_log": RUNS}))
@@ -659,17 +869,27 @@ def status(as_json=False):
             print(f"    {h.get('cmd', '?')}  (since {h.get('since', '?')})")
 
 
-def node_load(host):
-    """(1, 5 and 15 minute load, cores) of a node, or (None, None)."""
+def node_load(host, files=()):
+    """(1, 5 and 15 minute load, cores, {file: its progress}) of a node, or (None, None, {}), in one ssh call. A progress
+    file's `updated` is moved to this machine's clock."""
+    reads = "".join(f"; echo @@; cat {shlex.quote(f)} 2>/dev/null" for f in files)
     try:
-        p = subprocess.run(shlex.split(REMOTE_SSH) + [host, "cat /proc/loadavg; getconf _NPROCESSORS_ONLN"],
+        p = subprocess.run(shlex.split(REMOTE_SSH) + [host, f"cat /proc/loadavg; getconf _NPROCESSORS_ONLN; date +%s{reads}; true"],
                            capture_output=True, text=True, timeout=8)
-        w = p.stdout.split()
-        if p.returncode == 0 and len(w) >= 6:
-            return [float(x) for x in w[:3]], int(w[-1])
+        head, *parts = p.stdout.split("@@\n")
+        w = head.split()
+        if p.returncode == 0 and len(w) >= 2:
+            skew, progress = time.time() * 1000 - int(w[-1]) * 1000, {}
+            for f, text in zip(files, parts):
+                try:
+                    d = json.loads(text)
+                    progress[f] = dict(d, updated=round(d["updated"] + skew))
+                except (ValueError, KeyError, TypeError):
+                    pass
+            return ([float(x) for x in w[:3]] if len(w) >= 7 else None), int(w[-2]), progress
     except (OSError, subprocess.TimeoutExpired, ValueError):
         pass
-    return None, None
+    return None, None, {}
 
 
 def nodes_status():
@@ -679,14 +899,17 @@ def nodes_status():
     out = []
     for n in conf:
         running = [{"pid": h.get("pid"), "cmd": h.get("cmd"), "cwd": h.get("cwd"), "since": h.get("since"), "host": n["host"],
-                    "log": h.get("log")}
+                    "log": h.get("log"), "progress": h.get("progress")}
                    for i in range(n["slots"]) for p in [slot_path(n["host"], i)] if not is_free(p) for h in [holder(p) or {}]]
         out.append({"host": n["host"], "slots": n["slots"], "running": running, "down": node_down(n["host"]),
                     "load": None, "cores": None})
     up = [o for o in out if not o["down"]]
+    files = [[r["progress"].split(":", 1)[1] for r in o["running"] if r["progress"]] for o in up]
     with ThreadPoolExecutor(max_workers=max(1, len(up))) as pool:
-        for o, (load, cores) in zip(up, pool.map(node_load, [o["host"] for o in up])):
+        for o, (load, cores, progress) in zip(up, pool.map(node_load, [o["host"] for o in up], files)):
             o["load"], o["cores"] = load, cores
+            for r in o["running"]:
+                r["progress_now"] = progress.get((r["progress"] or ":").split(":", 1)[1])
     return out
 
 
@@ -875,8 +1098,12 @@ def remote_plan(argv, label):
         return None
     # Named after the repository, not the worktree: every worktree of it reuses the node's installed dependencies.
     common = git_out("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=top) or os.path.join(top, ".git")
+    calls = vitest_calls(m["cmd"], os.getcwd(), False)
+    pkg = calls and os.path.relpath(calls[0][2], top)
+    vitest = ({"spec": json.dumps([{"args": a, "fallback": f} for a, f, _ in calls]), "pkg": pkg}
+              if pkg and not pkg.startswith("..") else None)
     return {"nodes": conf, "tried": set(), "cmd": m["cmd"].strip(), "rest": m["rest"], "top": top, "lock": lock,
-            "repo": os.path.basename(os.path.dirname(common)),
+            "repo": os.path.basename(os.path.dirname(common)), "vitest": vitest,
             "before": "".join(steps[:i]), "after": "".join(steps[i + 1:])}
 
 
@@ -980,7 +1207,8 @@ def remote_slot(plan, label, prefer=False):
         for i in range(node["slots"]):
             fd = try_lock(slot_path(node["host"], i))
             if fd is not None:
-                mark(fd, label, 0, host=node["host"])
+                mark(fd, label, 0, host=node["host"],
+                     progress=f"{node['host']}:{slot_base(plan, i)}/.heavy-progress.json" if plan["vitest"] else None)
                 return fd, node, i
     return None
 
@@ -995,7 +1223,7 @@ def remote_exec(plan, fd, node, slot, label, t0):
     top = plan["top"]
     host, ssh = node["host"], shlex.split(REMOTE_SSH)
     plan["tried"].add(host)
-    base = f".cache/runner-pool-remote/{plan['repo']}/slot{slot}"
+    base = slot_base(plan, slot)
     rel = os.path.relpath(os.getcwd(), top)
 
     def say(msg):
@@ -1022,7 +1250,11 @@ def remote_exec(plan, fd, node, slot, label, t0):
         # The slots share one Cargo build dir, so a Rust extension in the uv project compiles once, not per slot.
         install = ("npm ci --no-audit --no-fund --loglevel=error" if lock == "package-lock.json" else
                    f"CARGO_TARGET_DIR=~/{os.path.dirname(base)}/cargo-target uv sync --frozen --quiet")
-        prep = (f"cd {base} && git checkout -qf --detach {sha} && "
+        v = plan["vitest"]
+        files = "".join(f"printf %s {shlex.quote(read_text(src))} > {dst} && " for src, dst in
+                        ((REPORTER, ".heavy-vitest-progress.mjs"), (PRELOAD, ".heavy-vitest-preload.cjs"))) if v else ""
+        prep = (f"cd {base} && {files}{'rm -f .heavy-progress.json && ' if v else ''}"
+                f"git checkout -qf --detach {sha} && "
                 f"git clean -qfdx -e node_modules -e .venv -e '.heavy-*' && "
                 f"h=$(git hash-object {lock}) && if [ \"$(cat .heavy-{lock} 2>/dev/null)\" != \"$h\" ]; then "
                 f"{install} && echo \"$h\" > .heavy-{lock}; fi")
@@ -1031,6 +1263,11 @@ def remote_exec(plan, fd, node, slot, label, t0):
             open(setup_failed_path(plan, node), "w").close()
             return say(f"setup on {host} failed: {(p.stderr or p.stdout).strip()[-300:]}")
         caps = " ".join(f"{k}={n}" for k in ("RUNNER_POOL_WORKERS", "VITEST_MAX_WORKERS", "VITEST_MAX_THREADS", "VITEST_MAX_FORKS"))
+        if v:  # the probe runs on the node: whether vitest there sees an agent session is the node's to say
+            caps += (f' RUNNER_POOL_PROGRESS="$HOME/{base}/.heavy-progress.json"'
+                     f' NODE_OPTIONS="$NODE_OPTIONS --require \\"$HOME/{base}/.heavy-vitest-preload.cjs\\""'
+                     f' RUNNER_POOL_VITEST="$(cd ~/{base}/{v["pkg"]} 2>/dev/null && node --input-type=module -e '
+                     f'{shlex.quote(PROBE)} {shlex.quote(v["spec"])} "$HOME/{base}/.heavy-vitest-progress.mjs" 2>/dev/null)"')
         script = (f"cd {base}/{rel} && echo $$ > ~/{base}/.heavy-pid && exec env {caps} VITEST_MIN_THREADS=1 "
                   f"VITEST_MIN_FORKS=1 {plan['cmd']}")
         say(f"running on {host} (slot {slot}, {n} workers)")
@@ -1080,6 +1317,10 @@ def run(argv):
             # only a node that never takes this kind of check is dropped for good.
             if all(" takes only " in w for w in why):
                 plan = None
+    vitest = vitest_env(argv, f"{DIR}/progress-{os.getpid()}.json")
+    if vitest:
+        PROGRESS["file"] = vitest["RUNNER_POOL_PROGRESS"]
+        atexit.register(remove_quietly, PROGRESS["file"])
     svc = acquire_lock(SVC, label, "the shared service stack") if SERVICES and re.search(SERVICES, label) else None
     while True:
         got = acquire_tokens(need, label, (lambda prefer=False: remote_slot(plan, label, prefer)) if plan else None)
@@ -1095,7 +1336,8 @@ def run(argv):
                VITEST_MIN_THREADS="1", VITEST_MIN_FORKS="1", PYTEST_XDIST_AUTO_NUM_WORKERS=n,
                CARGO_BUILD_JOBS=n, RUST_TEST_THREADS=n,
                MAKEFLAGS=flags if re.search(r"(?:^|\s)(?:-j|--jobs)", flags) else f"{flags} -j{n}".strip(),
-               GRADLE_OPTS=(os.environ.get("GRADLE_OPTS", "") + f" -Dorg.gradle.workers.max={n}").strip())
+               GRADLE_OPTS=(os.environ.get("GRADLE_OPTS", "") + f" -Dorg.gradle.workers.max={n}").strip(),
+               **vitest)
     keep = list(mine.values()) + ([svc] if svc is not None else [])
     try:
         # The child keeps the lock fds: if this wrapper is SIGKILLed, the tokens stay taken until the run ends.
