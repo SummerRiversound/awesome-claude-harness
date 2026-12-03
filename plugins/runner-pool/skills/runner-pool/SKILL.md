@@ -70,6 +70,7 @@ That file is read on every run and every hook call, so a change there reaches se
 | `RUNNER_POOL_SMALL_LANE` | 2 | Tokens only 1-token runs may take; big runs hold at most the rest |
 | `RUNNER_POOL_MEM_MIN` | 15 | A new run waits while free memory is under this percent, or macOS reports memory pressure, and someone else is running; 0 turns both off |
 | `RUNNER_POOL_SUITES` | 1 | Whole test suites (a test runner no file, filter or `related` narrows) running at once on this machine |
+| `RUNNER_POOL_SUITE_MEM` | 0 (off) | GiB one whole suite reaches here. A further suite starts only while free memory covers it plus what the running suites have yet to grow into |
 | `RUNNER_POOL_WAIT_MAX` | 1800 | Seconds a run waits in total (service lock and tokens) before giving up with exit code 75 |
 | `RUNNER_POOL_SERVICE_PATTERN` | unset | Regex for commands that use one shared service stack (fixed container names or ports); they run one at a time |
 | `RUNNER_POOL_INNER_HOOK` | unset | Path of another Bash hook that should also check each command inside `runner-pool`; its deny or ask is passed on, its allow is not |
