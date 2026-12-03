@@ -99,7 +99,7 @@ export function withEta(s: StatusView, runs: LoggedRun[]): Span[] {
     const g = guess(x)
     if (x.state === 'running' && g) {
       const ran = (s.now - x.start) / 1000
-      return { ...x, eta: { lo: Math.max(0, g.p50 - ran), hi: Math.max(0, g.p90 - ran), over: ran > g.p90, basis: g.basis, n: g.n } }
+      return { ...x, eta: { lo: Math.max(0, g.p50 - ran), hi: Math.max(0, g.p90 - ran), over: ran > g.p90, basis: g.basis, n: g.n, usual: g.p50 } }
     }
     if (x.state === 'waiting' && lo.has(x)) {
       const a = lo.get(x)!

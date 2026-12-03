@@ -12,6 +12,8 @@ export const kind = z.enum(['check', 'test', 'lint', 'git', 'other'])
  * running run is past its long guess; `basis` is what the guess rests on (null: no run of its kind yet). */
 export const eta = z.object({
   lo: z.number(), hi: z.number(), over: z.boolean(), basis: z.enum(['cmd', 'project', 'kind']).nullable(), n: z.number(),
+  /** A running run's usual time (the median of its basis), so one past it can say how far past. */
+  usual: z.number().optional(),
 })
 
 /** How far a running run is: from its output (`pytest`: its last percentage; `files`: vitest's finished test files

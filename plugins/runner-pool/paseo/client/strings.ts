@@ -25,7 +25,7 @@ const en = {
   queue: { title: 'Queue', empty: 'Nothing waiting', more: '+{{n}} more' },
   eta: {
     start: 'starts in ~{{d}}', startRange: 'starts in {{a}}–{{b}}', next: 'starts next', left: '~{{d}} left',
-    leftRange: '{{a}}–{{b}} left', over: 'longer than usual', soon: 'ending soon',
+    leftRange: '{{a}}–{{b}} left', over: 'longer than usual', overBy: '{{r}}× its usual {{d}}', soon: 'ending soon',
     basis: { cmd: 'From {{n}} runs of this command', project: 'From {{n}} runs of this kind in this project', kind: 'From {{n}} runs of this kind', none: 'No run of this kind yet: a minute assumed' },
   },
   progress: { files: '{{done}} / {{total}} files · {{pct}}%', pytest: '{{pct}}%', time: '~{{pct}}% by usual time' },
@@ -230,7 +230,7 @@ const ko: typeof en = {
   queue: { title: '대기열', empty: '기다리는 검사 없음', more: '외 {{n}}건' },
   eta: {
     start: '약 {{d}} 뒤 시작', startRange: '{{a}}~{{b}} 뒤 시작', next: '곧 시작', left: '약 {{d}} 남음',
-    leftRange: '{{a}}~{{b}} 남음', over: '평소보다 오래 걸리는 중', soon: '곧 끝남',
+    leftRange: '{{a}}~{{b}} 남음', over: '평소보다 오래 걸리는 중', overBy: '평소({{d}})의 {{r}}배째', soon: '곧 끝남',
     basis: { cmd: '같은 명령 {{n}}번 기준', project: '이 프로젝트의 같은 종류 {{n}}번 기준', kind: '같은 종류 {{n}}번 기준', none: '같은 종류 기록이 없어 1분으로 가정' },
   },
   progress: { files: '파일 {{done}} / {{total}}개 · {{pct}}%', pytest: '{{pct}}%', time: '평소 시간 기준 약 {{pct}}%' },
