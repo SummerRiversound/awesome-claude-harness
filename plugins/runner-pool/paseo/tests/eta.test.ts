@@ -38,7 +38,7 @@ test('a guess comes from the same command, then the same kind in the project, th
 test('a running run shows its time left, and says when it is past its long guess', () => {
   const runs = [logged('proj', 'npm test', 100), logged('proj', 'npm test', 200)]
   const [a, b] = withEta(view([live('running', 'npm test'), live('running', 'npm test', { start: NOW - 300_000 })]), runs)
-  assert.deepEqual(a.eta, { lo: 40, hi: 140, over: false, basis: 'cmd', n: 2 })
+  assert.deepEqual(a.eta, { lo: 40, hi: 140, over: false, basis: 'cmd', n: 2, usual: 100 })
   assert.equal(b.eta?.over, true)
 })
 
@@ -85,4 +85,10 @@ test('the real run log gives most queued commands a guess', () => {
   const guess = estimator(runs)
   const guessed = runs.filter(r => guess(r.cmd, r.cwd))
   assert.ok(guessed.length / runs.length > 0.9, `${guessed.length} of ${runs.length}`)
+})
+
+test('a running run keeps its usual time, so one past it can say how far past', () => {
+  const [a] = withEta(view([live('running', 'npm test', { start: NOW - 300_000 })]), [logged('proj', 'npm test', 100), logged('proj', 'npm test', 120)])
+  assert.equal(a.eta?.over, true)
+  assert.equal(a.eta?.usual, 100)
 })

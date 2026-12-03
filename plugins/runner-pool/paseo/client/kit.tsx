@@ -155,7 +155,10 @@ export function etaText(x: Ctx, s: Span): string | null {
   const e = s.eta
   if (!e) return null
   if (s.state === 'running') {
-    if (e.over) return x.t('eta.over')
+    if (e.over) {
+      const ratio = e.usual ? (x.now - s.start) / 1000 / e.usual : null
+      return ratio ? x.t('eta.overBy', { r: ratio < 10 ? ratio.toFixed(1) : Math.round(ratio), d: dur(x, e.usual!) }) : x.t('eta.over')
+    }
     if (e.hi < 5) return x.t('eta.soon')
   } else if (e.hi < 5) return x.t('eta.next')
   const a = dur(x, e.lo), b = dur(x, e.hi)
@@ -174,9 +177,21 @@ export function progressText(x: Ctx, s: Span): string | null {
 
 /** A 3 px bar along the bottom of a running slot: solid for progress read from the run's output, faint for a time guess. */
 export const ProgressStrip = ({ s, ink }: { s: Span; ink: string }) => (s.state === 'running' && s.progress ? (
+  // Past its long guess, a time strip would sit full; it shows how many usual times have passed instead.
+  s.progress.basis === 'time' && s.eta?.over ? <OverStrip s={s} ink={ink} /> : (
   <View pointerEvents="none" style={{ position: 'absolute', left: 0, bottom: 0, height: 3, width: `${Math.max(0, Math.min(1, s.progress.pct)) * 100}%`,
-    backgroundColor: ink, opacity: s.progress.basis === 'time' ? 0.4 : 0.9 }} />
+    backgroundColor: ink, opacity: s.progress.basis === 'time' ? 0.4 : 0.9 }} />)
 ) : null)
+
+/** A full strip cut into one piece per usual time elapsed (up to five). */
+function OverStrip({ s, ink }: { s: Span; ink: string }) {
+  const times = s.eta?.usual ? Math.min(5, Math.floor((Date.now() - s.start) / 1000 / s.eta.usual)) : 0
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, flexDirection: 'row', gap: 2 }}>
+      {Array.from({ length: Math.max(1, times) }, (_, i) => <View key={i} style={{ flex: 1, backgroundColor: ink, opacity: 0.9 }} />)}
+    </View>
+  )
+}
 
 export function RunTip({ x, s }: { x: Ctx; s: Span }) {
   const waited = (s.start - s.queued) / 1000
