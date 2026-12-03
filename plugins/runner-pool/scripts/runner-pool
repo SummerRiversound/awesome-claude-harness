@@ -249,7 +249,13 @@ def need_of(label):
         return 1 if dropped else BIG
     segs = work
 
-    def small(seg):
+    def small(seg, depth=0):
+        named = NPM_SCRIPT.match(seg)
+        body = script_body(named.group(1), cwd) if named and depth < 3 else None
+        if body is not None:  # judge what the script runs: `npm run type-check` may be three plain tsc calls
+            parts = [NOT_FILTER.sub(" ", re.sub(r"\d?>>?&?\s*\S+", "", x)) for x in pieces(body)]
+            tools = [x for x in parts if TOOL.search(x) and runs_a_tool(x)]
+            return bool(tools) and all(small(x, depth + 1) for x in tools)  # no known tool: as unknown as before
         if re.search(r"\bplaywright\b|[:\s]e2e\b", seg):
             return False  # spreads over its own workers whatever the filter
         if COMMIT.search(seg):
@@ -265,6 +271,25 @@ def need_of(label):
         return bool(SINGLE.search(seg)) and not re.search(r"\b(?:npm|pnpm|yarn|bun)\b", seg)
 
     return 1 if all(small(x) for x in segs) else BIG
+
+
+# `npm run <script>` with nothing after the name, so the script's own text says what runs.
+NPM_SCRIPT = re.compile(r"\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:npm|pnpm|yarn|bun)\s+run(?:-script)?\s+([\w:.@/-]+)\s*$")
+
+
+def script_body(name, cwd):
+    """The text of a package.json script, from the nearest package.json at or above cwd, or None."""
+    d = os.path.abspath(cwd)
+    while True:
+        try:
+            with open(os.path.join(d, "package.json")) as f:
+                body = (json.load(f).get("scripts") or {}).get(name)
+                return body if isinstance(body, str) else None
+        except (OSError, ValueError, AttributeError):
+            pass
+        if os.path.dirname(d) == d:
+            return None
+        d = os.path.dirname(d)
 
 
 def guard():

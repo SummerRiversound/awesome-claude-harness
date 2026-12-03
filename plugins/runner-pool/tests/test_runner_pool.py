@@ -294,6 +294,20 @@ class HandOverTest(unittest.TestCase):
 
 
 class SizeTest(unittest.TestCase):
+    def test_an_npm_script_is_sized_by_what_it_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "package.json"), "w") as f:
+                json.dump({"scripts": {"type-check": "npm run a && npm run b", "a": "tsc --project x.json",
+                                       "b": "tsc --build y.json", "lint": "eslint .", "test": "vitest run",
+                                       "build": "vite build", "loop": "npm run loop", "own": "node check.js"}}, f)
+            os.makedirs(os.path.join(d, "src"))
+            sub = os.path.join(d, "src")
+            self.assertEqual(size("npm run type-check", sub), "small")  # three single-threaded tsc calls
+            self.assertEqual(size("npm run type-check > /tmp/tc.log 2>&1", d), "small")
+            for big in ("npm run lint", "npm test", "npm run build", "npm run type-check -- --watch", "npm run loop",
+                        "npm run missing", "npm run own"):
+                self.assertEqual(size(big, d), "big", big)
+
     def test_a_tool_named_in_printed_or_searched_text_does_not_count(self):
         run = 'npx eslint src/a.test.tsx && npx vitest run src/a.test.tsx > log 2>&1; echo vitest=$?; rg "Tests " log'
         self.assertEqual(size(run), "small")
