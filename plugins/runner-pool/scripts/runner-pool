@@ -676,7 +676,7 @@ def worker_args(argv, n):
 
 
 RUNS = f"{DIR}/runs.jsonl"
-DOWN_FOR = 120  # seconds a node that did not answer is skipped, so a check does not dial it each time
+DOWN_FOR = int(os.environ.get("RUNNER_POOL_DOWN_FOR", "120"))  # seconds a node that did not answer is skipped
 SETUP_FOR = 1800  # seconds a repository whose install failed on the node runs here, so each check does not retry it
 
 
@@ -1011,7 +1011,11 @@ def run(argv):
     if plan:
         why = [usable(plan, n) for n in plan["nodes"]]
         if all(why):
-            plan, note = None, "; ".join(why)
+            note = "; ".join(why)
+            # A node that is down or failed setup may be back before the wait ends, so keep looking at it;
+            # only a node that never takes this kind of check is dropped for good.
+            if all(" takes only " in w for w in why):
+                plan = None
     svc = acquire_lock(SVC, label, "the shared service stack") if SERVICES and re.search(SERVICES, label) else None
     while True:
         got = acquire_tokens(need, label, (lambda: remote_slot(plan, label)) if plan else None)
