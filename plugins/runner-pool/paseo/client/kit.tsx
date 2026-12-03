@@ -156,7 +156,8 @@ export function etaText(x: Ctx, s: Span): string | null {
   if (!e) return null
   if (s.state === 'running') {
     if (e.over) {
-      const ratio = e.usual ? (x.now - s.start) / 1000 / e.usual : null
+      // A multiple of a usual time read off a handful of other runs says more about the guess than the run.
+      const ratio = e.usual && (e.basis !== 'kind' || e.n >= 5) ? (x.now - s.start) / 1000 / e.usual : null
       return ratio ? x.t('eta.overBy', { r: ratio < 10 ? ratio.toFixed(1) : Math.round(ratio), d: dur(x, e.usual!) }) : x.t('eta.over')
     }
     if (e.hi < 5) return x.t('eta.soon')
