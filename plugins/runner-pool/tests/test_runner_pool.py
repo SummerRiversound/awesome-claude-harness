@@ -310,6 +310,8 @@ class SizeTest(unittest.TestCase):
                  "npx eslint --max-warnings 0 src/a.ts", "ruff check app/x.py", "uv run ruff format app/x.py",
                  "npx markdownlint-cli2 docs/a.md", "markdownlint README.md",
                  "npm ci --no-audit --no-fund", "pnpm install --frozen-lockfile", "npm ci --prefix /tmp/x",
+                 'git add a.ts && git commit -q -m "x" 2>&1 | rg -v "^\\[|npm warn"; git log --oneline -1',
+                 "git commit -q -m 'fix: keep a; and | npm test in the message'",
                  "git add a && git commit -m x", "git status && git add -A && git commit -qm x && git log -1",
                  "npx prettier --write $(cat /tmp/changed)", "npx eslint `cat /tmp/changed`",
                  "npx eslint $(git diff --name-only origin/main -- '*.ts' | rg -v d.ts)"]
