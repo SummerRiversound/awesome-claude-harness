@@ -59,6 +59,10 @@ Attach as many slots as the machine runs well at once: a third of its cores is t
 
 ## Settings (environment variables, in `settings.json` under `env`)
 
+Each can also go in `~/.config/runner-pool/settings`, one `KEY=VALUE` per line (`#` starts a comment line).
+That file is read on every run and every hook call, so a change there reaches sessions already running;
+`env` in `settings.json` reaches only sessions started after the change, and wins when both set a key.
+
 | Variable | Default | What it sets |
 |---|---|---|
 | `RUNNER_POOL_TOKENS` | cores minus 1 | Size of the shared pool |

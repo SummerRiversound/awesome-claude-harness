@@ -52,10 +52,27 @@ usual time, so a node much slower at a check takes it only after a long wait her
 fails on the node runs here for the next 30 minutes. With no node, a busy node, or a failed
 connection or setup, the check runs here as before.
 
-RUNNER_POOL_SERVICE_PATTERN (a regex, unset by default) marks runs that use one shared service stack
+Every RUNNER_POOL_* setting can also go in ~/.config/runner-pool/settings (KEY=VALUE lines), read on every
+run so a change reaches running sessions; the environment wins. RUNNER_POOL_SERVICE_PATTERN (a regex, unset by default) marks runs that use one shared service stack
 (fixed container names or ports); those also wait for a single machine-wide service lock.
 """
 import fcntl, glob, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
+
+
+def load_settings():
+    """RUNNER_POOL_* values from the settings file (one KEY=VALUE per line, # comments), read on every run so a
+    change reaches sessions already running; a variable set in the environment wins."""
+    try:
+        with open(os.path.expanduser(os.environ.get("RUNNER_POOL_SETTINGS", "~/.config/runner-pool/settings"))) as f:
+            for line in f:
+                key, sep, value = line.strip().partition("=")
+                if sep and key.startswith("RUNNER_POOL_") and not line.lstrip().startswith("#"):
+                    os.environ.setdefault(key.strip(), value.strip())
+    except OSError:
+        pass
+
+
+load_settings()
 
 
 def env_int(name, default):

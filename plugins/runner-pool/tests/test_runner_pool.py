@@ -5,7 +5,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUARD = os.path.join(ROOT, "hooks", "guard.py")
 RUN = os.path.join(ROOT, "scripts", "runner-pool")
 # The user's own RUNNER_POOL_* settings must not leak into the tests.
-BASE = {k: v for k, v in os.environ.items() if not k.startswith("RUNNER_POOL_")}
+BASE = dict({k: v for k, v in os.environ.items() if not k.startswith("RUNNER_POOL_")}, RUNNER_POOL_SETTINGS=os.devnull)
 
 
 def hook_output(cmd, cwd="/tmp", env=None, **call):
@@ -158,6 +158,15 @@ class GuardTest(unittest.TestCase):
             env = {"RUNNER_POOL_INNER_HOOK": hook}
             self.assertTrue(guard("cd /etc && runner-pool -- rm -rf x", "/", env=env))
             self.assertFalse(guard("cd /tmp && runner-pool -- rm -rf x", "/", env=env))
+
+    def test_inner_hook_from_the_settings_file_reaches_a_session_started_before_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            hook, settings = os.path.join(d, "hook.py"), os.path.join(d, "settings")
+            make_hook(hook, "#!/bin/sh\necho no >&2; exit 2\n")
+            with open(settings, "w") as f:
+                f.write(f"RUNNER_POOL_INNER_HOOK={hook}\n")
+            self.assertFalse(guard("runner-pool -- rm -rf x", "/"))
+            self.assertTrue(guard("runner-pool -- rm -rf x", "/", env={"RUNNER_POOL_SETTINGS": settings}))
 
     def test_inner_hook_sees_every_wrapped_command_as_written_and_cannot_approve_the_call(self):
         with tempfile.TemporaryDirectory() as d:
@@ -393,6 +402,15 @@ class TokenTest(unittest.TestCase):
         took, out = self.parallel(["sleep 1.5; echo a # vitest run a.test.ts", "sleep 0.2; echo b # npx vitest run b.test.tsx c.test.tsx"],
                                   gap=0.3, RUNNER_POOL_SIZE="big", RUNNER_POOL_TOKENS="6")
         self.assertEqual([o[1] for o in out], ["b", "a"])
+
+    def test_the_settings_file_applies_and_the_environment_wins(self):
+        path = os.path.join(self.dir, "settings")
+        with open(path, "w") as f:
+            f.write("# sizes\nRUNNER_POOL_SIZE=small\nNOT_OURS=1\n")
+        out = []  # a bare echo is sized big (2 workers here) unless something says otherwise
+        self.go("echo $RUNNER_POOL_WORKERS $NOT_OURS", out, RUNNER_POOL_SETTINGS=path)
+        self.go("echo $RUNNER_POOL_WORKERS", out, RUNNER_POOL_SETTINGS=path, RUNNER_POOL_SIZE="big")
+        self.assertEqual([o[1] for o in out], ["1", "2"])  # read from the file, only RUNNER_POOL_ keys; the env wins
 
     def test_gives_up_after_wait_limit(self):
         out = []
