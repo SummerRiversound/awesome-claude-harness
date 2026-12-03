@@ -389,6 +389,11 @@ class TokenTest(unittest.TestCase):
                                   gap=0.3, RUNNER_POOL_SIZE="big", RUNNER_POOL_TOKENS="6")
         self.assertEqual([o[1] for o in out], ["b", "a"])
 
+    def test_a_big_run_of_named_test_files_is_not_a_whole_suite(self):
+        took, out = self.parallel(["sleep 1.5; echo a # vitest run a.test.ts", "sleep 0.2; echo b # npx vitest run b.test.tsx c.test.tsx"],
+                                  gap=0.3, RUNNER_POOL_SIZE="big", RUNNER_POOL_TOKENS="6")
+        self.assertEqual([o[1] for o in out], ["b", "a"])
+
     def test_gives_up_after_wait_limit(self):
         out = []
         t = threading.Thread(target=self.go, args=("sleep 4", out), kwargs={"RUNNER_POOL_SIZE": "big", "RUNNER_POOL_BIG": "3"})

@@ -65,7 +65,7 @@ Attach as many slots as the machine runs well at once: a third of its cores is t
 | `RUNNER_POOL_BIG` | 3 | Tokens and workers for a whole suite or build (at most the tokens outside the lane) |
 | `RUNNER_POOL_SMALL_LANE` | 2 | Tokens only 1-token runs may take; big runs hold at most the rest |
 | `RUNNER_POOL_MEM_MIN` | 15 | A new run waits while free memory is under this percent, or macOS reports memory pressure, and someone else is running; 0 turns both off |
-| `RUNNER_POOL_SUITES` | 1 | Whole test suites (not `vitest related`) running at once on this machine |
+| `RUNNER_POOL_SUITES` | 1 | Whole test suites (a test runner no file, filter or `related` narrows) running at once on this machine |
 | `RUNNER_POOL_WAIT_MAX` | 1800 | Seconds a run waits in total (service lock and tokens) before giving up with exit code 75 |
 | `RUNNER_POOL_SERVICE_PATTERN` | unset | Regex for commands that use one shared service stack (fixed container names or ports); they run one at a time |
 | `RUNNER_POOL_INNER_HOOK` | unset | Path of another Bash hook that should also check each command inside `runner-pool`; its deny or ask is passed on, its allow is not |
