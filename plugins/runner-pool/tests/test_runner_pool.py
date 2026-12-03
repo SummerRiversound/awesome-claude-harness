@@ -747,11 +747,12 @@ class RemoteTest(unittest.TestCase):
         p, _ = self.run_here("npm run type-check > out.txt 2>&1", nodes="node slots=1 checks=npm\n")
         self.assertIn("running on node", p.stderr)
 
-    def test_a_node_without_suites_leaves_whole_test_suites_here(self):
-        p, _ = self.run_here("npm test > out.txt 2>&1", nodes="node slots=1 suites=no\n")
-        self.assertNotIn("running on node", p.stderr)
-        self.assertEqual(self.runs()[-1]["host"], "local")
-        p, _ = self.run_here("npm run type-check > out.txt 2>&1", nodes="node slots=1 suites=no\n")
+    def test_a_node_taking_only_some_kinds_leaves_the_rest_here(self):
+        for cmd in ("npm test", "npx vitest run src/a.test.ts"):
+            p, _ = self.run_here(f"{cmd} > out.txt 2>&1", nodes="node slots=1 kinds=check,lint\n")
+            self.assertNotIn("running on node", p.stderr, cmd)
+            self.assertEqual(self.runs()[-1]["host"], "local")
+        p, _ = self.run_here("npm run type-check > out.txt 2>&1", nodes="node slots=1 kinds=check,lint\n")
         self.assertIn("running on node", p.stderr)
 
     def test_a_pytest_check_without_a_uv_lock_stays_here(self):
