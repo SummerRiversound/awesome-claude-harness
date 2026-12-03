@@ -259,6 +259,11 @@ def size(label, cwd=None, **env):
 
 
 class SizeTest(unittest.TestCase):
+    def test_a_tool_named_in_printed_or_searched_text_does_not_count(self):
+        run = 'npx eslint src/a.test.tsx && npx vitest run src/a.test.tsx > log 2>&1; echo vitest=$?; rg "Tests " log'
+        self.assertEqual(size(run), "small")
+        self.assertEqual(size("echo $(npx vitest run)"), "big")  # a command substitution runs it
+
     def test_narrow_runs_are_small_whole_runs_are_big(self):
         small = ["npx vitest run src/a.test.ts", "uv run pytest tests/test_x.py -q", "pytest tests -k login",
                  "npx vitest run -t 'saves draft'", "pytest tests/test_x.py::test_y", "npx tsc --noEmit",
@@ -392,6 +397,11 @@ class TokenTest(unittest.TestCase):
         took, out = self.parallel(["sleep 1.5; echo s1 # vitest", "sleep 1.5; echo s2 # vitest", "sleep 0.5; echo build"],
                                   gap=0.3, RUNNER_POOL_SIZE="big", RUNNER_POOL_TOKENS="6")
         self.assertEqual([o[1] for o in out], ["build", "s1", "s2"])  # build before s1: it did not queue behind s2
+
+    def test_a_whole_suite_named_only_in_an_echo_is_not_a_whole_suite(self):
+        took, out = self.parallel(["sleep 1.5; echo a; echo vitest=$?", "sleep 0.2; echo b; echo vitest=$?"],
+                                  gap=0.3, RUNNER_POOL_SIZE="big", RUNNER_POOL_TOKENS="6")
+        self.assertEqual([o[1].split()[0] for o in out], ["b", "a"])
 
     def test_a_related_run_is_not_a_whole_suite(self):
         took, out = self.parallel(["sleep 1.5; echo a # vitest", "sleep 0.2; echo b # vitest related x.ts"],
@@ -753,6 +763,10 @@ class RemoteTest(unittest.TestCase):
             self.assertNotIn("running on node", p.stderr, cmd)
             self.assertEqual(self.runs()[-1]["host"], "local")
         p, _ = self.run_here("npm run type-check > out.txt 2>&1", nodes="node slots=1 kinds=check,lint\n")
+        self.assertIn("running on node", p.stderr)
+
+    def test_a_check_followed_by_an_echo_naming_a_tool_still_goes_to_the_node(self):
+        p, _ = self.run_here("npm run type-check > out.txt 2>&1; echo vitest=$?")
         self.assertIn("running on node", p.stderr)
 
     def test_a_pytest_check_without_a_uv_lock_stays_here(self):
