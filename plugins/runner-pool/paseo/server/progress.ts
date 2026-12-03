@@ -139,7 +139,9 @@ export async function progressOf(s: Span, now: number): Promise<Progress | null>
   }
   if (!s.eta) return null
   const ran = (now - s.start) / 1000
-  return { done: null, total: null, pct: Math.min(0.99, ran / Math.max(1, ran + s.eta.lo)), basis: 'time' }
+  // The time left the tooltip shows: the likely guess, or the long one once the likely one has passed.
+  const left = s.eta.lo >= 5 ? s.eta.lo : s.eta.hi
+  return { done: null, total: null, pct: Math.min(0.99, ran / Math.max(1, ran + left)), basis: 'time' }
 }
 
 /** Each running run with its progress; waiting and finished runs are not read. */

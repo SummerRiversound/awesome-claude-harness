@@ -107,7 +107,9 @@ test('progress: real output wins, then the time against the usual time, else non
   assert.deepEqual(await progressOf(running({ log: plog, eta, cmd: 'uv run pytest -q' }), NOW), { done: null, total: null, pct: 0.73, basis: 'pytest' })
   // a related run has no total; ran 60 s of a usual 100 s
   assert.deepEqual(await progressOf(running({ log: vlog, eta, cmd: 'npx vitest related src/a.ts' }), NOW), { done: null, total: null, pct: 0.6, basis: 'time' })
-  assert.equal((await progressOf(running({ eta: { ...eta, lo: 0, over: true } }), NOW))?.pct, 0.99)
+  // past its likely time but not its long one: measured against the long one, which the tooltip shows as time left
+  assert.equal((await progressOf(running({ eta: { ...eta, lo: 0, hi: 240 } }), NOW))?.pct, 0.2)
+  assert.equal((await progressOf(running({ eta: { ...eta, lo: 0, hi: 0, over: true } }), NOW))?.pct, 0.99)
   assert.equal(await progressOf(running({}), NOW), null)
 })
 
