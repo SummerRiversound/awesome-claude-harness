@@ -260,20 +260,28 @@ def is_light(w):
                    for i, n in enumerate(names)))
 
 
+def script_word(w):
+    """The script argument of `bash f`, `sh -e f` (None for `bash -c`, `bash -s` or a bare shell)."""
+    i = 1
+    while i < len(w) and w[i][:1] in "-+":
+        if w[i] == "-s" or re.fullmatch(r"-[a-z]*c[a-z]*", w[i]):
+            return None  # reads the script from stdin or an argument
+        i += 2 if w[i] in ("-o", "+o") else 1
+    return w[i] if i < len(w) else None
+
+
+def unread_script(w, cwd):
+    """Whether these words run a shell script that cannot be read now: one the same command writes first, or one
+    named through a variable ($S/check.sh). What it runs is only known when it runs."""
+    return os.path.basename(w[0]) in SHELLS and bool(script_word(w)) and not script_file(w, cwd)
+
+
 def script_file(w, cwd):
     """The file a shell will read and run for these words (bash f, sh -e f, ./f with a shell shebang), or None.
     `source f` is left out: it mostly loads rc and env files whose function bodies never run."""
-    head, path = os.path.basename(w[0]), None
-    if head in SHELLS:
-        i = 1
-        while i < len(w) and w[i][:1] in "-+":
-            if w[i] == "-s":
-                return None  # reads the script from stdin
-            i += 2 if w[i] in ("-o", "+o") else 1
-        path = w[i] if i < len(w) else None
-    elif "/" in w[0]:
-        path = w[0]
-    if not path:
+    head = os.path.basename(w[0])
+    path = script_word(w) if head in SHELLS else w[0] if "/" in w[0] else None
+    if not path or "$" in path:
         return None
     path = os.path.join(cwd, os.path.expanduser(path))
     if not os.path.isfile(path):
@@ -322,6 +330,8 @@ def check(cmd, cwd, depth=0):
             inner += more
             if found:
                 return seg, inner
+        elif unread_script(w, cwd):
+            return seg, inner  # runner-pool runs it step by step, so a light one does not wait
         if head == "git":
             if git_heavy(w, cwd):
                 return seg, inner

@@ -92,10 +92,20 @@ class GuardTest(unittest.TestCase):
                 with self.subTest(cmd=cmd):
                     self.assertTrue(guard(cmd, d))
             for cmd in ["runner-pool bash full.sh /wt", "runner-pool -- ./full.sh", "bash light.sh", "./light.sh",
-                        "bash self.sh", "bash missing.sh", "bash", "bash -s < full.sh", "cat full.sh",
+                        "bash self.sh", "bash", "bash --version", "bash -s < full.sh", "cat full.sh",
                         "RUNNER_POOL_BYPASS=1 bash full.sh", "./tool.py", "source plain.sh"]:
                 with self.subTest(cmd=cmd):
                     self.assertFalse(guard(cmd, d))
+
+    def test_a_script_it_cannot_read_yet_is_wrapped(self):
+        # Written by the same command, or named through a variable: the file is only known when it runs.
+        with tempfile.TemporaryDirectory() as d:
+            make_hook(os.path.join(d, "light.sh"), "#!/bin/bash\ngit status\n")
+            for cmd in ["bash missing.sh", f"S={d}; bash $S/light.sh", "bash \"$S/check.sh\" x",
+                        f"S={d}; cat > $S/c.sh <<'EOF'\nnpx vitest run\nEOF\nbash $S/c.sh $S",
+                        "cat > /tmp/new-check.sh <<'EOF'\nnpm test\nEOF\nsh /tmp/new-check.sh"]:
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(guard(cmd, d))
 
     def test_a_command_that_is_not_text_passes_without_an_error(self):
         with tempfile.TemporaryDirectory() as home:
@@ -1237,6 +1247,20 @@ class ScriptStepsTest(unittest.TestCase):
                 os.close(fd)
         p.communicate(timeout=30)
 
+    def test_a_script_written_by_the_same_command_queues_step_by_step(self):
+        # The file does not exist when the wrapper starts, so only the stand-ins can catch its checks.
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = subprocess.Popen([RUN, "S=.; cat > $S/new.sh <<'EOF'\necho light > light.txt\nvitest run\nEOF\nbash $S/new.sh"],
+                             cwd=self.dir, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        try:
+            self.assertTrue(self.appears("light.txt", 5))
+            self.assertFalse(self.appears("vitest.txt", 1.5))
+        finally:
+            for fd in held:
+                os.close(fd)
+        _, err = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 4, err)
+
     def test_a_heavy_step_called_by_path_keeps_the_whole_script_waiting(self):
         self.script(f"echo light > light.txt\n{self.bin}/vitest run\n")
         held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
@@ -1305,16 +1329,48 @@ class ScriptStepsTest(unittest.TestCase):
                 os.close(fd)
         p.communicate(timeout=30)
 
-    def test_a_chain_with_a_cd_before_a_push_waits_whole(self):
+    def test_a_cd_to_a_written_path_before_a_push_starts_at_once(self):
         self.push_repo("#!/bin/sh\necho hook > hook.txt\nvitest run\n")
         held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
-        p = self.push("cd . && git push -q origin HEAD:main")
+        p = subprocess.Popen([RUN, f"cd {self.dir}; git add -A; git push -q origin HEAD:main"], cwd="/",
+                             env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         try:
-            self.assertFalse(self.appears("hook.txt", 1.5))
+            self.assertTrue(self.appears("hook.txt", 5))  # the hook is read from the repository the cd moved to
+            self.assertFalse(self.appears("vitest.txt", 1.5))
         finally:
             for fd in held:
                 os.close(fd)
         p.communicate(timeout=30)
+
+    def test_a_cd_to_a_variable_before_a_push_waits_whole(self):
+        self.push_repo("#!/bin/sh\necho hook > hook.txt\nvitest run\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = self.push("W=.; cd $W && git push -q origin HEAD:main")
+        try:
+            self.assertFalse(self.appears("hook.txt", 1.5))  # which repository's hook runs is not known before
+        finally:
+            for fd in held:
+                os.close(fd)
+        p.communicate(timeout=30)
+
+    def test_a_check_named_through_a_variable_queues_alone_with_its_files(self):
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = subprocess.Popen([RUN, 'echo light > light.txt; F="a.test.ts b.test.ts"; vitest run $F'], cwd=self.dir,
+                             env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        try:
+            self.assertTrue(self.appears("light.txt", 5))
+            self.assertFalse(self.appears("vitest.txt", 1.5))
+        finally:
+            for fd in held:
+                os.close(fd)
+        _, err = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 4, err)
+        with open(os.path.join(self.tokens, "runs.jsonl")) as f:  # sized by the files the shell passed it
+            self.assertEqual([(r["cmd"], r["tokens"]) for r in map(json.loads, f)], [("vitest run a.test.ts b.test.ts", 1)])
+
+    def test_a_check_on_its_own_does_not_take_the_step_path(self):
+        p = subprocess.run([RUN, "vitest run"], cwd=self.dir, env=self.env, capture_output=True, text=True, timeout=30)
+        self.assertNotIn("each heavy step", p.stderr)
 
     def test_a_push_whose_hook_calls_a_check_by_path_waits_whole(self):
         self.push_repo(f"#!/bin/sh\necho hook > hook.txt\n{self.bin}/vitest run\n")
@@ -1503,3 +1559,109 @@ console.log(JSON.stringify(seen))
             {"done": 1, "total": 3, "failed": 0, "updated": 1600},  # 100 ms later: held back
             {"done": 2, "total": 3, "failed": 1, "updated": 1700}])
 
+
+
+class NpmCiReuseTest(unittest.TestCase):
+    """`npm ci` with the same package-lock.json reuses node_modules instead of installing it again."""
+
+    def setUp(self):
+        self.dir = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.tokens = os.path.join(self.dir, "tokens")
+        os.makedirs(self.tokens)
+        self.bin = os.path.join(self.dir, "bin")
+        os.makedirs(self.bin)
+        self.calls = os.path.join(self.dir, "npm-calls.txt")
+        # A stand-in npm: `ci` fills node_modules the way npm does (wiping it first), `run x` is logged.
+        make_hook(os.path.join(self.bin, "npm"), f"""#!/bin/sh
+echo "$*" >> {self.calls}
+if [ "$1" = ci ]; then rm -rf node_modules; mkdir -p node_modules/.bin node_modules/.vite; echo pkg > node_modules/pkg.js; fi
+""")
+        make_hook(os.path.join(self.bin, "node"), "#!/bin/sh\necho v24.0.0\n")
+        self.env = dict(BASE, PATH=f"{self.bin}:{os.environ['PATH']}", RUNNER_POOL_DIR=self.tokens, RUNNER_POOL_TOKENS="3",
+                        RUNNER_POOL_MEM_MIN="0", RUNNER_POOL_WAIT_MAX="30", RUNNER_POOL_NODES=os.path.join(self.dir, "none"))
+        self.repo = os.path.join(self.dir, "repo")
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        self.write("package.json", json.dumps({"scripts": {"prepare": "echo hooks"}, "devDependencies": {"a": "1"}}))
+        self.write("package-lock.json", '{"lockfileVersion": 3}')
+        subprocess.run(["git", "-C", self.repo, "add", "."], check=True)
+        subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], check=True)
+
+    def write(self, name, text, root=None):
+        with open(os.path.join(root or self.repo, name), "w") as f:
+            f.write(text)
+
+    def npm(self, cmd, cwd=None, **env):
+        p = subprocess.run([RUN, *shlex.split(cmd)] if not cmd.startswith("sh:") else [RUN, cmd[3:]],
+                           cwd=cwd or self.repo, env=dict(self.env, **env), capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p
+
+    def npm_calls(self):
+        try:
+            with open(self.calls) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return []
+        os.remove(self.calls)
+        return lines
+
+    def test_a_second_npm_ci_with_the_same_lock_does_not_install_again(self):
+        self.npm("npm ci --no-audit --no-fund")
+        self.assertEqual(self.npm_calls(), ["ci --no-audit --no-fund"])
+        p = self.npm("sh:npm ci --no-audit --loglevel=error > ci.log 2>&1")
+        self.assertEqual(self.npm_calls(), [])
+        with open(os.path.join(self.repo, "ci.log")) as f:
+            self.assertIn("npm ci skipped", f.read())  # the log the caller reads next still says what happened
+
+    def test_a_changed_lock_or_dependency_installs_again(self):
+        self.npm("npm ci")
+        self.write("package-lock.json", '{"lockfileVersion": 3, "x": 1}')
+        self.npm("npm ci")
+        self.write("package.json", json.dumps({"scripts": {"prepare": "echo hooks"}, "devDependencies": {"a": "2"}}))
+        self.npm("npm ci")
+        self.assertEqual(self.npm_calls(), ["ci", "ci", "ci"])
+
+    def test_a_scripts_only_change_to_package_json_still_reuses(self):
+        self.npm("npm ci")
+        self.write("package.json", json.dumps({"scripts": {"prepare": "echo hooks", "lint": "x"}, "devDependencies": {"a": "1"}}))
+        self.npm("npm ci")
+        self.assertEqual(self.npm_calls(), ["ci"])
+
+    def test_an_npm_ci_with_other_flags_or_forced_always_installs(self):
+        self.npm("npm ci")
+        self.npm("npm ci --omit=dev")
+        self.npm("npm ci", RUNNER_POOL_NPM_CI="always")
+        self.assertEqual(self.npm_calls(), ["ci", "ci --omit=dev", "ci"])
+
+    def test_a_failed_npm_ci_leaves_no_stamp(self):
+        make_hook(os.path.join(self.bin, "npm"), f"#!/bin/sh\necho \"$*\" >> {self.calls}\nmkdir -p node_modules\nexit 1\n")
+        subprocess.run([RUN, "npm", "ci"], cwd=self.repo, env=self.env, capture_output=True)
+        subprocess.run([RUN, "npm", "ci"], cwd=self.repo, env=self.env, capture_output=True)
+        self.assertEqual(self.npm_calls(), ["ci", "ci"])
+
+    def test_npm_ci_inside_a_script_is_reused_too(self):
+        self.npm("npm ci")
+        self.write("check.sh", "npm ci --no-audit > ci.log 2>&1\n")
+        self.npm("bash check.sh")
+        self.assertEqual(self.npm_calls(), ["ci"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "cloning a folder in one call is macOS clonefile")
+    def test_a_new_worktree_clones_node_modules_from_one_with_the_same_lock(self):
+        self.npm("npm ci")
+        wt = os.path.join(self.dir, "wt")
+        subprocess.run(["git", "-C", self.repo, "worktree", "add", "-q", "--detach", wt], check=True)
+        self.npm("npm ci", cwd=wt)
+        self.assertEqual(self.npm_calls(), ["ci", "run prepare --ignore-scripts"])  # its own lifecycle scripts still run there
+        self.assertTrue(os.path.isfile(os.path.join(wt, "node_modules", "pkg.js")))
+        self.assertFalse(os.path.exists(os.path.join(wt, "node_modules", ".vite")))  # caches keyed by the old path
+        self.npm("npm ci --prefix wt", cwd=self.dir)
+        self.assertEqual(self.npm_calls(), [])
+
+    def test_a_new_worktree_whose_lock_differs_installs(self):
+        self.npm("npm ci")
+        wt = os.path.join(self.dir, "wt")
+        subprocess.run(["git", "-C", self.repo, "worktree", "add", "-q", "--detach", wt], check=True)
+        self.write("package-lock.json", '{"lockfileVersion": 3, "x": 2}', root=wt)
+        self.npm("npm ci", cwd=wt)
+        self.assertEqual(self.npm_calls(), ["ci", "ci"])

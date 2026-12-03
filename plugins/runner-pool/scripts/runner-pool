@@ -59,7 +59,7 @@ Every RUNNER_POOL_* setting can also go in ~/.config/runner-pool/settings (KEY=V
 run so a change reaches running sessions; the environment wins. RUNNER_POOL_SERVICE_PATTERN (a regex, unset by default) marks runs that use one shared service stack
 (fixed container names or ports); those also wait for a single machine-wide service lock.
 """
-import atexit, fcntl, glob, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
+import atexit, fcntl, glob, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 
 
 def load_settings():
@@ -357,17 +357,18 @@ def steps_only(g, body, cwd, depth=0):
     return True
 
 
-def push_hook(g, w):
-    """The text of the pre-push hook a `git push` runs, or None when it is not a push, runs no hook of the
-    repository's own, or goes through a global dispatcher whose calls cannot be read."""
-    cwd, i = os.getcwd(), 1
+def push_hook(g, w, cwd=None):
+    """The text of the pre-push hook a `git push` run in `cwd` runs, or None when it is not a push, runs no hook of
+    the repository's own, or goes through a global dispatcher whose calls cannot be read."""
+    cwd = here = cwd or os.getcwd()
+    i = 1
     while i < len(w) and w[i].startswith("-"):
         if w[i] in ("-C", "-c") and i + 1 < len(w):
             if w[i] == "-C":
                 cwd = os.path.join(cwd, os.path.expanduser(w[i + 1]))
             i += 1
         i += 1
-    if w[i:i + 1] != ["push"] or not g.git_heavy(w, os.getcwd()):
+    if w[i:i + 1] != ["push"] or not g.git_heavy(w, here):
         return None
     paths = g.git_paths(cwd, "pre-push")
     if not paths or g.hooks_path_scope(cwd) in ("global", "system"):
@@ -382,49 +383,55 @@ def push_hook(g, w):
 
 
 def stepwise(label):
-    """True when the command only runs a shell script (`bash f`, `sh f`) or a `git push` whose pre-push hook
-    calls each heavy step's tool by name, as one of STEP_TOOLS. A heavy step it cannot catch (a path such as
-    .venv/bin/python -m pytest, a variable, a nested script) keeps the whole command under one hold."""
-    if not re.match(r"\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?(?:ba|z|da)?sh\s|\s*(?:[A-Za-z_]\w*=\S*\s+)*git\s", label):
-        return False  # neither a script nor a push: skip loading the guard
+    """True when the command can run without tokens while each heavy step in it queues on its own: every heavy part is
+    a `git push` whose pre-push hook, or a shell script (`bash f`, `sh f`) whose text, calls each heavy step's tool by
+    name as one of STEP_TOOLS; a script it cannot read yet (one the command writes first, or a $VAR path), whose tool
+    calls only the stand-ins can catch; or, in a chain, a STEP_TOOLS call, which the stand-in queues with its
+    variables expanded (`F="a b"; vitest run $F` is sized and placed by a and b). A heavy step it cannot catch (a path
+    such as .venv/bin/python -m pytest, make) keeps the whole command under one hold, and so does a cd to a variable
+    before a push, since which repository's hook runs is not known before it runs."""
+    if not re.search(r"(?:^|[\s;&|(])(?:(?:\S*/)?(?:ba|z|da)?sh|git)\s|[;&\n].*(?:^|[\s;&|(])(?:%s)\s"
+                     % "|".join(STEP_TOOLS), label, re.S):
+        return False  # no script, push or chained step tool: skip loading the guard
     try:
         g = guard()
         segs = g.segments(g.strip_heredocs(label))
-        if len(segs) != 1:
-            return light_chain_with_pushes(g, segs)
-        w, bypass = g.strip_prefix(g.words_of(re.sub(r"\d?>>?&?\s*\S+", "", segs[0])))
-        if not w or bypass:
-            return False
-        if os.path.basename(w[0]) == "git":
-            hook = push_hook(g, w)
-            return bool(hook) and steps_only(g, hook[1], hook[0])
-        # `bash f` or `sh f` only: an executable called by path may be a tool that happens to be a shell script.
-        path = os.path.basename(w[0]) in g.SHELLS and g.script_file(w, os.getcwd())
-        if not path:
-            return False
-        with open(path, errors="replace") as f:
-            return steps_only(g, f.read(256 * 1024), os.getcwd())
+        cwd, blind, steps, tools = os.getcwd(), False, 0, 0
+        for seg in segs:
+            w, bypass = g.strip_prefix(g.words_of(re.sub(r"\d?>>?&?\s*\S+", "", seg)))
+            if not w:
+                continue
+            if bypass:
+                return False
+            head = os.path.basename(w[0])
+            if head == "cd":
+                to = w[1] if len(w) > 1 else "~"
+                cwd, blind = os.path.join(cwd, os.path.expanduser(to)), blind or "$" in to or "`" in to
+                continue
+            if head == "git" and blind and "push" in w:
+                return False
+            hook = push_hook(g, w, cwd) if head == "git" else None
+            if hook:
+                if not steps_only(g, hook[1], hook[0]):
+                    return False
+                steps += 1
+            elif head in g.SHELLS and g.script_word(w):
+                # `bash f` or `sh f` only: an executable called by path may be a tool that happens to be a shell script.
+                path = g.script_file(w, cwd)
+                if path:
+                    with open(path, errors="replace") as f:
+                        if not steps_only(g, f.read(256 * 1024), cwd):
+                            return False
+                elif not g.unread_script(w, cwd):
+                    return False
+                steps += 1
+            elif w[0] in STEP_TOOLS:
+                tools += 1
+            elif TOOL.search(seg) and runs_a_tool(seg) and not (head == "git" and need_of(seg) == 1):
+                return False  # a check called by path runs past the stand-ins; a commit's hook calls go through them
+        return steps > 0 or (tools > 0 and len(segs) > 1)
     except Exception:
         return False
-
-
-def light_chain_with_pushes(g, segs):
-    """True for a chain such as `git add f && git commit -m x && git push` whose pushes can each run their hook's
-    heavy steps on their own and whose other parts run nothing heavy. A cd would move the repository a hook belongs
-    to, so a chain with one stays under one hold."""
-    pushes = 0
-    for seg in segs:
-        w, bypass = g.strip_prefix(g.words_of(re.sub(r"\d?>>?&?\s*\S+", "", seg)))
-        if not w or bypass or os.path.basename(w[0]) == "cd":
-            return False
-        hook = push_hook(g, w) if os.path.basename(w[0]) == "git" else None
-        if hook:
-            if not steps_only(g, hook[1], hook[0]):
-                return False
-            pushes += 1
-        elif TOOL.search(seg) and runs_a_tool(seg) and need_of(seg) != 1:
-            return False
-    return pushes > 0
 
 
 def step_dir():
@@ -1499,6 +1506,141 @@ def remote_exec(plan, fd, node, slot, label, t0):
         os.close(fd)
 
 
+# npm ci flags that change nothing about what lands in node_modules; with any other flag it installs as asked.
+NPM_CI_QUIET = re.compile(r"--no-audit|--no-fund|--silent|-s|-q|--quiet|--no-progress|--prefer-offline|--loglevel=\S+")
+NPM_STAMP = ".runner-pool-stamp"
+NPM_CACHES = (".vite", ".vitest", ".cache")  # tools' caches, keyed by the checkout they were built in
+NPM_INSTALL_SCRIPTS = ("preinstall", "install", "postinstall", "preprepare", "prepare", "postprepare")
+
+
+def npm_stamp(root):
+    """What `npm ci` would install in `root`: its lock, the dependency fields of package.json (a scripts edit changes
+    nothing installed) and the Node.js build; None without a lock."""
+    try:
+        with open(os.path.join(root, "package-lock.json"), "rb") as f:
+            h = hashlib.sha256(f.read())
+        with open(os.path.join(root, "package.json")) as f:
+            pkg = json.load(f)
+    except (OSError, ValueError):
+        return None
+    deps = {k: pkg.get(k) for k in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies",
+                                    "bundleDependencies", "bundledDependencies", "overrides", "workspaces")} \
+        if isinstance(pkg, dict) else pkg
+    try:
+        node = subprocess.run(["node", "-v"], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        node = "?"
+    h.update(json.dumps([deps, node, sys.platform, os.uname().machine], sort_keys=True).encode())
+    return h.hexdigest()
+
+
+def stamp_of(node_modules):
+    try:
+        return read_text(os.path.join(node_modules, NPM_STAMP))
+    except OSError:
+        return None
+
+
+def npm_ci_plan(argv, shell):
+    """For a plain `npm ci` (quiet flags, --prefix, output redirections or a pipe into tail): the folder it installs
+    into, the stamp of what it would install, and the redirections; None for anything else, or with
+    RUNNER_POOL_NPM_CI=always."""
+    if os.environ.get("RUNNER_POOL_NPM_CI") == "always":
+        return None
+    rest, w = "", list(argv)
+    if shell:
+        m = REMOTE_SPLIT.fullmatch(argv[0])
+        try:
+            w, rest = (shlex.split(m["cmd"]), m["rest"]) if m else ([], "")
+        except ValueError:
+            return None
+    if w[:2] != ["npm", "ci"]:
+        return None
+    prefix, i = None, 2
+    while i < len(w):
+        if w[i] in ("--prefix", "--loglevel") and i + 1 < len(w):
+            prefix = w[i + 1] if w[i] == "--prefix" else prefix
+            i += 2
+            continue
+        if w[i].startswith("--prefix="):
+            prefix = w[i][len("--prefix="):]
+        elif not NPM_CI_QUIET.fullmatch(w[i]):
+            return None
+        i += 1
+    pkg = os.path.join(os.path.abspath(prefix), "package.json") if prefix else find_up(os.getcwd(), ["package.json"])
+    root = pkg and os.path.dirname(pkg)
+    stamp = root and npm_stamp(root)
+    return {"root": root, "stamp": stamp, "rest": rest} if stamp else None
+
+
+def install_scripts(root):
+    """Runs the root package's install lifecycle scripts in order, as npm ci does after installing (each alone:
+    `npm run` would add its pre and post scripts again). True when they all pass."""
+    try:
+        with open(os.path.join(root, "package.json")) as f:
+            scripts = json.load(f).get("scripts") or {}
+    except (OSError, ValueError, AttributeError):
+        return False
+    return all(subprocess.run(["npm", "run", s, "--ignore-scripts"], cwd=root).returncode == 0
+               for s in NPM_INSTALL_SCRIPTS if s in scripts)
+
+
+def clone_node_modules(ci, nm):
+    """The worktree of the same repository whose node_modules carries this stamp, after cloning that tree to `nm` in
+    one clonefile call (copy-on-write: about a second for 90,000 files, no extra disk) and running the root's install
+    scripts here; None when there is none, or the clone or a script fails."""
+    if sys.platform != "darwin":
+        return None  # shortcut: Linux has no one-call folder clone (cp --reflink goes file by file); add one if a Linux machine reinstalls often
+    top = git_out("rev-parse", "--show-toplevel", cwd=ci["root"])
+    listing = top and git_out("worktree", "list", "--porcelain", cwd=top)
+    rel = top and os.path.relpath(ci["root"], top)
+    import ctypes
+    for line in (listing or "").splitlines():
+        src = line.startswith("worktree ") and os.path.normpath(os.path.join(line[len("worktree "):], rel, "node_modules"))
+        if not src or src == os.path.normpath(nm) or stamp_of(src) != ci["stamp"]:
+            continue
+        tmp = f"{nm}.runner-pool-{os.getpid()}"
+        try:
+            ok = ctypes.CDLL("/usr/lib/libSystem.dylib", use_errno=True).clonefile(src.encode(), tmp.encode(), 0) == 0
+        except OSError:
+            ok = False
+        # shortcut: an npm ci starting in the source during the clone can leave a partial copy that still holds the
+        # stamp; checking both stamps after the clone narrows that window, it does not close it.
+        if not ok or stamp_of(tmp) != ci["stamp"] or stamp_of(src) != ci["stamp"]:
+            shutil.rmtree(tmp, True)
+            continue
+        for c in NPM_CACHES:
+            shutil.rmtree(os.path.join(tmp, c), True)
+        try:
+            os.rename(tmp, nm)
+        except OSError:  # another run filled it meanwhile
+            shutil.rmtree(tmp, True)
+            return None
+        if not install_scripts(ci["root"]):
+            shutil.rmtree(nm, True)
+            return None
+        return os.path.dirname(src)
+    return None
+
+
+def reuse_node_modules(ci, label):
+    """True when node_modules already matches what this npm ci would install, or a matching tree from another
+    worktree was cloned in; the line saying so goes where npm ci's output would have gone."""
+    t0, nm = time.time(), os.path.join(ci["root"], "node_modules")
+    if stamp_of(nm) == ci["stamp"]:
+        how = "node_modules already matches package-lock.json"
+    else:
+        src = None if os.path.lexists(nm) else clone_node_modules(ci, nm)
+        if not src:
+            return False
+        how = f"node_modules cloned from {src}"
+    msg = f"[runner-pool] {how}; npm ci skipped (RUNNER_POOL_NPM_CI=always runs it)"
+    subprocess.run(["bash", "-c", f"echo {shlex.quote(msg)}{ci['rest']}"])
+    log_run(start=time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t0)), host="local", tokens=0, waited=0,
+            ran=round(time.time() - t0, 1), code=0, cmd=label[:160], cwd=os.path.basename(os.getcwd()), note=how)
+    return True
+
+
 def run(argv):
     shell = len(argv) == 1
     if shell:
@@ -1506,6 +1648,9 @@ def run(argv):
     label = argv[0] if shell else " ".join(argv)
     if re.match(r"\s*gh(\s|$)", label):
         sys.exit("[runner-pool] wrap only the heavy command itself, not gh")
+    ci = npm_ci_plan(argv, shell)
+    if ci and reuse_node_modules(ci, label):
+        sys.exit(0)
     script = argv[0] if shell else shlex.join(argv)
     if stepwise(script):
         run_steps(script)
@@ -1576,6 +1721,9 @@ def run(argv):
         signal.signal(s, on_signal)
     code = child.wait()
     done["code"] = 128 - code if code < 0 else code
+    if ci and done["code"] == 0 and os.path.isdir(os.path.join(ci["root"], "node_modules")):
+        with open(os.path.join(ci["root"], "node_modules", NPM_STAMP), "w") as f:
+            f.write(ci["stamp"])
     log_run(start=time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t0)), host="local", tokens=need,
             waited=round(t1 - t0, 1), ran=round(time.time() - t1, 1), code=done["code"], cmd=label[:160],
             cwd=os.path.basename(os.getcwd()), note=note)
