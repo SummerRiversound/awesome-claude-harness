@@ -871,9 +871,12 @@ def usable(plan, node):
 
 
 def kind_of(cmd):
-    """The kind a run log line is compared by (the dashboard's kinds)."""
+    """The kind a run log line is compared by: the dashboard's kinds, with whole test suites apart from other tests,
+    since a node can be several times slower at a suite than at a test file or two."""
     if re.search(r"\bgit\s+(?:-\S+\s+(?:\S+\s+)?)*(?:commit|push)\b", cmd):
         return "git"
+    if is_suite(cmd, BIG):
+        return "suite"
     if re.search(r"type-?check|\btsc\b|pyright|mypy", cmd):
         return "check"
     if re.search(r"\blint\b|eslint|prettier|ruff|markdownlint", cmd):

@@ -804,17 +804,25 @@ class RemoteTest(unittest.TestCase):
             os.close(fd)
         self.assertIn("running on node", p.stderr)
 
-    def log_runs(self, *rows):
+    def log_runs(self, *rows, cmd="npm run type-check > /tmp/x/tc.log 2>&1", cwd="proj"):
         tokens = os.path.join(self.tmp, "tokens")
         os.makedirs(tokens, exist_ok=True)
         with open(os.path.join(tokens, "runs.jsonl"), "a") as f:
             for host, ran in rows:
                 f.write(json.dumps({"start": "2026-12-02T10:00:00", "host": host, "tokens": 2, "waited": 0, "ran": ran,
-                                    "code": 0, "cmd": "npm run type-check > /tmp/x/tc.log 2>&1", "cwd": "proj", "note": None}) + "\n")
+                                    "code": 0, "cmd": cmd, "cwd": cwd, "note": None}) + "\n")
 
     def test_a_check_waits_here_when_the_node_usually_takes_longer_than_waiting(self):
         self.log_runs(("local", 30), ("node", 500))  # here 30 s; the node 500 s
         p, out = self.run_here("npm run type-check > out.txt 2>&1")  # every token here frees after 3 s
+        self.assertNotIn("running on node", p.stderr)
+        self.assertEqual(self.runs()[-1]["host"], "local")
+
+    def test_a_whole_suite_is_compared_with_suites_not_with_test_files(self):
+        # the node is quick at single test files but slow at whole suites, which other worktrees ran
+        self.log_runs(*[("node", 31)] * 5, cmd="npx vitest run src/a.test.ts", cwd="other")
+        self.log_runs(*[("node", 500)] * 3, ("local", 30), ("local", 30), ("local", 30), cmd="npm test", cwd="other")
+        p, _ = self.run_here("npm test > out.txt 2>&1")
         self.assertNotIn("running on node", p.stderr)
         self.assertEqual(self.runs()[-1]["host"], "local")
 
