@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { estimator, tidy, withEta } from '../shared/eta'
+import { estimator, shapeOf, tidy, withEta } from '../shared/eta'
 import { parseRuns, type LoggedRun, type Span, type StatusView } from '../shared/status'
 
 const NOW = Date.parse('2026-12-02T12:00:00')
@@ -33,6 +33,19 @@ test('a guess comes from the same command, then the same kind in the project, th
   assert.equal(guess('vitest run d.test.ts', '/work/proj')?.basis, 'project')
   assert.deepEqual(guess('npm run type-check', '/work/new'), { p50: 50, p90: 60, basis: 'kind', n: 3 })
   assert.equal(guess('make all', '/work/new'), null)
+})
+
+test('a run is timed against runs of its own size on its own machine', () => {
+  const one = (ran: number, host = 'local') => ({ ...logged('p', 'npx vitest run a.test.ts', ran), host })
+  const guess = estimator([one(10), one(12), one(14), one(80, 'wsl'), one(90, 'wsl'), one(100, 'wsl'),
+    logged('p', 'npx vitest related --run src/x.tsx', 300), logged('p', 'npx vitest related --run src/y.tsx', 320),
+    logged('p', 'npx vitest related --run src/z.tsx', 340)])
+  assert.equal(guess('npx vitest related --run src/w.tsx', '/x/q')?.p50, 320) // not the one-file runs
+  assert.equal(guess('npx vitest run b.test.ts', '/x/q', 'wsl')?.p50, 90) // the node's own runs
+  assert.equal(guess('npx vitest related --run src/w.tsx', '/x/q', 'wsl')?.p50, 320) // none there: any machine
+  assert.equal(shapeOf('npm test'), 'test:suite')
+  assert.equal(shapeOf('uv run pytest -q tests/unit/test_a.py tests/unit/test_b.py'), 'test:few')
+  assert.equal(shapeOf('pytest -k login'), 'test:filtered')
 })
 
 test('a running run shows its time left, and says when it is past its long guess', () => {

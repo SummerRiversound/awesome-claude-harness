@@ -17,24 +17,42 @@ export function tidy(cmd: string): string {
 
 const base = (cwd: string | null) => (cwd ?? '').split('/').filter(Boolean).pop() ?? ''
 
-/** A guess per run from the log: the same command in the same project, else the same kind there, else the
- * same kind anywhere (the narrower ones need fewer runs to be trusted). Stopped runs are left out. */
-export function estimator(runs: LoggedRun[]): (cmd: string, cwd: string | null) => Estimate | null {
+/** The kind a run is compared by, with a test run split by how much it covers: a whole suite, `related`, a name
+ * filter, or one, a few (2-5) or many named test files. A 200-file `related` is not timed against one-file runs. */
+export function shapeOf(cmd: string): string {
+  const k = kindOf(cmd)
+  if (k !== 'test') return k
+  if (/\brelated\b|--findRelatedTests/.test(cmd)) return 'test:related'
+  const files = (cmd.match(/\S+\.(?:test|spec)\.[cm]?[jt]sx?\b|\S*test_\w+\.py\b|\S+_test\.(?:py|go)\b/g) ?? []).length
+  if (!files) return /\s(?:-k|-t|-g|--grep|--testNamePattern)[\s=]|::/.test(cmd) ? 'test:filtered' : 'test:suite'
+  return files === 1 ? 'test:1' : files <= 5 ? 'test:few' : 'test:many'
+}
+
+/** A guess per run from the log, on the machine it runs on (this Mac and a node can differ several times over): the
+ * same command in the same project, else the same shape there, else the same shape anywhere on that machine, and only
+ * when that machine has none, the same command then the same shape on any machine (the narrower ones need fewer runs to be trusted). Stopped
+ * runs are left out. */
+export function estimator(runs: LoggedRun[]): (cmd: string, cwd: string | null, host?: string) => Estimate | null {
   const byCmd = new Map<string, number[]>()
   const byProject = new Map<string, number[]>()
   const byKind = new Map<string, number[]>()
+  const anyHost = new Map<string, number[]>()
+  const cmdAnyHost = new Map<string, number[]>()
   const add = (m: Map<string, number[]>, k: string, v: number) => (m.get(k) ?? m.set(k, []).get(k)!).push(v)
   for (const r of runs) {
     if (r.code >= 128) continue
-    const k = kindOf(r.cmd)
-    add(byCmd, `${r.cwd}\n${tidy(r.cmd)}`, r.ran)
-    add(byProject, `${r.cwd}\n${k}`, r.ran)
-    add(byKind, k, r.ran)
+    const k = shapeOf(r.cmd)
+    add(byCmd, `${r.host}\n${r.cwd}\n${tidy(r.cmd)}`, r.ran)
+    add(byProject, `${r.host}\n${r.cwd}\n${k}`, r.ran)
+    add(byKind, `${r.host}\n${k}`, r.ran)
+    add(anyHost, k, r.ran)
+    add(cmdAnyHost, `${r.cwd}\n${tidy(r.cmd)}`, r.ran)
   }
-  return (cmd, cwd) => {
-    const k = kindOf(cmd)
+  return (cmd, cwd, host = 'local') => {
+    const k = shapeOf(cmd)
     const tiers: [Map<string, number[]>, string, number, Estimate['basis']][] = [
-      [byCmd, `${base(cwd)}\n${tidy(cmd)}`, 1, 'cmd'], [byProject, `${base(cwd)}\n${k}`, 3, 'project'], [byKind, k, 3, 'kind'],
+      [byCmd, `${host}\n${base(cwd)}\n${tidy(cmd)}`, 1, 'cmd'], [byProject, `${host}\n${base(cwd)}\n${k}`, 3, 'project'],
+      [byKind, `${host}\n${k}`, 3, 'kind'], [cmdAnyHost, `${base(cwd)}\n${tidy(cmd)}`, 1, 'cmd'], [anyHost, k, 3, 'kind'],
     ]
     for (const [m, key, min, basis] of tiers) {
       const v = m.get(key)?.slice(-LAST)
@@ -92,7 +110,8 @@ function simulate(spans: Span[], s: StatusView, guess: (x: Span) => Estimate | n
 export function withEta(s: StatusView, runs: LoggedRun[]): Span[] {
   const guessOf = estimator(runs)
   const cache = new Map<Span, Estimate | null>()
-  const guess = (x: Span) => (cache.has(x) ? cache.get(x)! : cache.set(x, guessOf(x.cmd, x.cwd)).get(x)!)
+  // A waiting run has no machine yet; it is guessed as it would run here.
+  const guess = (x: Span) => (cache.has(x) ? cache.get(x)! : cache.set(x, guessOf(x.cmd, x.cwd, x.state === 'running' ? x.where : 'local')).get(x)!)
   const lo = simulate(s.spans, s, guess, 'p50')
   const hi = simulate(s.spans, s, guess, 'p90')
   return s.spans.map(x => {
