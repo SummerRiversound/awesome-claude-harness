@@ -361,8 +361,8 @@ def need_of(label):
         body = script_body(named.group(1), cwd) if named and depth < 3 else None
         if body is not None:  # judge what the script runs: `npm run type-check` may be three plain tsc calls
             parts = [NOT_FILTER.sub(" ", re.sub(r"\d?>>?&?\s*\S+", "", x)) for x in pieces(body)]
-            tools = [x for x in parts if TOOL.search(x) and runs_a_tool(x)]
-            return bool(tools) and all(small(x, depth + 1) for x in tools)  # no known tool: as unknown as before
+            tools = [x for x in parts if (TOOL.search(x) and runs_a_tool(x)) or NPM_SCRIPT.match(x)]
+            return all(small(x, depth + 1) for x in tools)  # no known tool (`node check.mjs`): one process, one token
         if re.search(r"\bplaywright\b|[:\s]e2e\b", seg):
             return False  # spreads over its own workers whatever the filter
         if COMMIT.search(seg):
@@ -383,8 +383,9 @@ def need_of(label):
     return 1 if all(small(x) for x in segs) else BIG
 
 
-# `npm run <script>` with nothing after the name, so the script's own text says what runs.
-NPM_SCRIPT = re.compile(r"\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:npm|pnpm|yarn|bun)\s+run(?:-script)?\s+([\w:.@/-]+)\s*$")
+# `npm run <script>` with nothing after the name but npm's own flags, so the script's own text says what runs.
+NPM_SCRIPT = re.compile(r"\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:npm|pnpm|yarn|bun)\s+run(?:-script)?\s+([\w:.@/-]+)"
+                        r"(?:\s+(?:--silent|-s|--quiet|-q|--if-present|--loglevel=\S+))*\s*$")  # npm's own flags
 
 
 def script_body(name, cwd):
