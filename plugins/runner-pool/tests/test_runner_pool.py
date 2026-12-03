@@ -641,7 +641,7 @@ cd "$HOME" && exec bash -c "$*"
 """
 # Stands in for uv: `sync` counts itself, `run <tool>` runs the project's check.
 FAKE_UV = """#!/bin/bash
-case "$1" in sync) [ -f "$HOME/fail-sync" ] && exit 1; mkdir -p .venv && echo synced >> .venv/synced;; run) exec node check.js;; esac
+case "$1" in sync) [ -f "$HOME/fail-sync" ] && exit 1; mkdir -p .venv && echo synced >> "$HOME/synced";; run) exec node check.js;; esac
 """
 CHECK_JS = """const fs = require('fs');
 const read = f => fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : 'no';
@@ -765,8 +765,7 @@ class RemoteTest(unittest.TestCase):
             f.write(body)
 
     def synced(self):
-        path = os.path.join(self.home, ".cache", "runner-pool-remote", "proj", "slot0", ".venv", "synced")
-        with open(path) as f:
+        with open(os.path.join(self.home, "synced")) as f:
             return len(f.read().split())
 
     def test_a_pytest_check_in_a_uv_project_runs_on_the_node_after_one_sync_per_lock(self):
@@ -778,6 +777,14 @@ class RemoteTest(unittest.TestCase):
         self.assertEqual(self.synced(), 1)  # same lock: the environment is reused
         self.add_uv_lock("lock 2")
         self.run_here("POSTGRES_PORT=55432 uv run pytest --integration > out.txt 2>&1")
+        self.assertEqual(self.synced(), 2)
+
+    def test_a_slot_swaps_back_an_environment_it_kept_for_a_lock_it_saw_before(self):
+        # branches on two locks share one slot: going back to the first lock reuses its environment
+        for lock in ("lock 1", "lock 2", "lock 1"):
+            self.add_uv_lock(lock)
+            p, _ = self.run_here("uv run pytest > out.txt 2>&1")
+            self.assertIn("running on node", p.stderr)
         self.assertEqual(self.synced(), 2)
 
     def test_a_worktree_of_the_repository_reuses_its_environment_on_the_node(self):

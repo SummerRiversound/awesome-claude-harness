@@ -1304,6 +1304,23 @@ def setup_failed_path(plan, node):
     return f"{DIR}/remote-setup-failed-{node['host']}-{plan['repo']}"
 
 
+def keep_deps(lock, install):
+    """Shell for a node slot that installs dependencies only for a manifest it has not kept. The installed tree
+    (node_modules or .venv) is kept per hash of the files the install reads, the last three in the slot, so a slot
+    serving branches on different locks swaps a kept tree back instead of reinstalling, and the build caches inside
+    it (a type checker's incremental state) survive. Trees move only within their slot, so no path in them changes."""
+    deps, inputs = ("node_modules", "package.json package-lock.json .npmrc") if lock == "package-lock.json" else \
+                   (".venv", "pyproject.toml uv.lock")
+    return (f"h=$(cat {inputs} 2>/dev/null | git hash-object --stdin) && {{ cur=$(cat .heavy-{lock} 2>/dev/null); "
+            f"if [ \"$cur\" != \"$h\" ]; then "
+            f"if [ -n \"$cur\" ] && [ -d {deps} ]; then mkdir -p .heavy-deps && rm -rf .heavy-deps/$cur && "
+            f"mv {deps} .heavy-deps/$cur && touch .heavy-deps/$cur; fi && "
+            f"if [ -d .heavy-deps/$h ]; then mv .heavy-deps/$h {deps}; else rm -rf {deps} && {install}; fi && "
+            f"echo \"$h\" > .heavy-{lock} && "
+            f"{{ ls -t .heavy-deps 2>/dev/null | tail -n +4 | while read -r old; do rm -rf \".heavy-deps/$old\"; done; }}; "
+            f"fi; }}")
+
+
 def remote_exec(plan, fd, node, slot, label, t0):
     """Runs the check on the node and exits with its code. On a failure, returns why: the node is left out of
     this run, and the check takes another node or the tokens here."""
@@ -1342,9 +1359,7 @@ def remote_exec(plan, fd, node, slot, label, t0):
                         ((REPORTER, ".heavy-vitest-progress.mjs"), (PRELOAD, ".heavy-vitest-preload.cjs"))) if v else ""
         prep = (f"cd {base} && {files}{'rm -f .heavy-progress.json && ' if v else ''}"
                 f"git checkout -qf --detach {sha} && "
-                f"git clean -qfdx -e node_modules -e .venv -e '.heavy-*' && "
-                f"h=$(git hash-object {lock}) && if [ \"$(cat .heavy-{lock} 2>/dev/null)\" != \"$h\" ]; then "
-                f"{install} && echo \"$h\" > .heavy-{lock}; fi")
+                f"git clean -qfdx -e node_modules -e .venv -e '.heavy-*' && {keep_deps(lock, install)}")
         p = remote(prep, timeout=1800)
         if p.returncode != 0:
             open(setup_failed_path(plan, node), "w").close()
