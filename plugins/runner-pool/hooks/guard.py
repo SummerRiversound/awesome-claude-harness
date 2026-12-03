@@ -11,6 +11,22 @@ the call goes through.
 """
 import json, os, re, shlex, sys, time, traceback
 
+
+def load_settings():
+    """RUNNER_POOL_* values from the settings file (one KEY=VALUE per line, # comments), read on every run so a
+    change reaches sessions already running; a variable set in the environment wins."""
+    try:
+        with open(os.path.expanduser(os.environ.get("RUNNER_POOL_SETTINGS", "~/.config/runner-pool/settings"))) as f:
+            for line in f:
+                key, sep, value = line.strip().partition("=")
+                if sep and key.startswith("RUNNER_POOL_") and not line.lstrip().startswith("#"):
+                    os.environ.setdefault(key.strip(), value.strip())
+    except OSError:
+        pass
+
+
+load_settings()
+
 STARTED = time.time()
 HERE = os.path.dirname(os.path.realpath(__file__))
 UV = (r"uv run(?: (?:--with|--with-requirements|--python|-p|--project|--directory|--package|--extra|--group|"
