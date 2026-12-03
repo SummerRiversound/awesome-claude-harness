@@ -9,7 +9,7 @@ what runs, the call is denied with the command to use instead. A segment that is
 call is allowed. A guard error never blocks: it is logged to ~/.cache/runner-pool/guard-errors.log and
 the call goes through.
 """
-import json, os, re, shlex, sys, time, traceback
+import glob, json, os, re, shlex, sys, time, traceback
 
 
 def load_settings():
@@ -25,6 +25,31 @@ def load_settings():
         pass
 
 
+def newest_copy(name):
+    """The newest installed runner-pool's copy of this file, when this one sits in an older install of the plugin
+    cache (`<marketplace>/<heavy-run|runner-pool>/<version>/<scripts|hooks>/`). A session keeps the install it
+    started with; handing over lets it pick up what was fixed since. None for the newest install, a checkout, or a
+    run already handed over."""
+    here = os.path.realpath(__file__)
+    m = re.search(r"/(heavy-run|runner-pool)/(\d+(?:\.\d+)*)/(scripts|hooks)/[^/]+$", here)
+    if not m or os.environ.get("RUNNER_POOL_FORWARDED"):
+        return None
+    ver = lambda v: tuple(int(x) for x in v.split("."))
+    found = [(ver(p.split(os.sep)[-3]), p) for p in glob.glob(os.path.join(here[:m.start()], "runner-pool", "*", m.group(3), name))
+             if re.fullmatch(r"\d+(?:\.\d+)*", p.split(os.sep)[-3])]
+    if not found or (m.group(1) == "runner-pool" and max(found)[0] <= ver(m.group(2))):
+        return None
+    return max(found)[1]
+
+
+def hand_over(name):
+    newer = newest_copy(name)
+    if newer:
+        os.environ["RUNNER_POOL_FORWARDED"] = "1"
+        os.execv(sys.executable, [sys.executable, "-I", newer] + sys.argv[1:])
+
+
+hand_over("guard.py")
 load_settings()
 
 STARTED = time.time()

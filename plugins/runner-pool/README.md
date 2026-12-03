@@ -95,6 +95,10 @@ hook asks Claude to run whole suites in the background, which has the same two-h
 
 Needs Python 3 and macOS or Linux.
 
+After `/plugin update`, sessions already running keep the hook and script of the version they
+started with; that older copy hands each run and each hook call to the newest version installed
+in the same plugin cache, so an update reaches them without a restart.
+
 ## Use
 
 You rarely type anything: the hook wraps heavy commands itself.
