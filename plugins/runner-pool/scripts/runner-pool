@@ -29,8 +29,8 @@ and a small run takes a lane token whenever one is free. Big runs queue in arriv
 first one collects tokens one by one, keeping what it has; with the lane full, a small run takes
 a shared token only while it leaves enough for that first big run. A new run also waits while
 free memory is under RUNNER_POOL_MEM_MIN percent (default 15; 0 turns both memory waits off) or the
-kernel reports memory pressure (macOS), and someone else holds tokens. A whole test suite (a big
-vitest, jest, pytest, mocha, go test or npm test run that is not `vitest related`) also waits while
+kernel reports memory pressure (macOS), and someone else holds tokens. A whole test suite (a big run with
+a vitest, jest, pytest, mocha, go test or npm test call no file, -k/-t filter or `related` narrows) also waits while
 RUNNER_POOL_SUITES of them (default 1) run here: a suite grows after it starts, so the memory check
 at its start cannot tell. Other big runs go ahead of a suite waiting for that. A run that
 waits RUNNER_POOL_WAIT_MAX seconds (default 1800) gives up with exit 75.
@@ -390,7 +390,12 @@ def mem_tight():
 
 
 def is_suite(label, need):
-    return need > 1 and bool(RUNNER.search(label)) and not RELATED.search(label)
+    """A big run with an unnarrowed test runner in it. A run of named test files or a script that narrows its
+    runner is big for other reasons (several files, a compound command) and is not a whole suite."""
+    if need <= 1:
+        return False
+    segs = [NOT_FILTER.sub(" ", re.sub(r"\d?>>?&?\s*\S+", "", x)) for x in re.split(r"&&|\|\||;|\||\n", label)]
+    return any(RUNNER.search(x) and not FILTER.search(x) and not RELATED.search(x) for x in segs)
 
 
 def suite_path(i):
