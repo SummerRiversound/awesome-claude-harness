@@ -53,7 +53,7 @@ stopped too, including a server you started inside it with `&`.
 When the user has another machine (a desktop, a spare laptop, a server) reachable over ssh, attach it
 with `runner-pool --add-node <ssh host>`; repeat for each machine. It reports what the machine lacks
 (git, Node.js, uv, Rust, a C compiler) and for which checks; installing those is the user's step on that
-machine. A check then goes to a node when it would wait here and the node's usual time for it beats the wait.
+machine. A check then goes to a node when it would wait here and the node has a free slot; `kinds=` on the node's line limits which checks it takes.
 Attach as many slots as the machine runs well at once: a third of its cores is the default, fewer for a slow one.
 `runner-pool --status` shows each node's slots; `--remove-node <ssh host>` takes one off.
 

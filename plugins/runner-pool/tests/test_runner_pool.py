@@ -992,41 +992,17 @@ class RemoteTest(unittest.TestCase):
                 f.write(json.dumps({"start": "2026-12-02T10:00:00", "host": host, "tokens": 2, "waited": 0, "ran": ran,
                                     "code": 0, "cmd": cmd, "cwd": cwd, "note": None}) + "\n")
 
-    def test_a_check_waits_here_when_the_node_usually_takes_longer_than_waiting(self):
-        self.log_runs(("local", 30), ("node", 500))  # here 30 s; the node 500 s
-        p, out = self.run_here("npm run type-check > out.txt 2>&1")  # every token here frees after 3 s
-        self.assertNotIn("running on node", p.stderr)
-        self.assertEqual(self.runs()[-1]["host"], "local")
-
-    def test_a_whole_suite_is_compared_with_suites_not_with_test_files(self):
-        # the node is quick at single test files but slow at whole suites, which other worktrees ran
-        self.log_runs(*[("node", 31)] * 5, cmd="npx vitest run src/a.test.ts", cwd="other")
-        self.log_runs(*[("node", 500)] * 3, ("local", 30), ("local", 30), ("local", 30), cmd="npm test", cwd="other")
-        p, _ = self.run_here("npm test > out.txt 2>&1")
-        self.assertNotIn("running on node", p.stderr)
-        self.assertEqual(self.runs()[-1]["host"], "local")
-
-    def test_a_check_quicker_on_the_node_goes_there_while_tokens_here_are_free(self):
-        self.log_runs(("local", 30), ("node", 10))
-        p, _ = self.run_here("npm run type-check > out.txt 2>&1", busy=False)
+    def test_a_check_that_would_wait_here_takes_the_node_whatever_the_run_log_says(self):
+        self.log_runs(("local", 30), ("node", 500))  # earlier runs took far longer on the node
+        p, _ = self.run_here("npm run type-check > out.txt 2>&1")  # every token here frees after 3 s
         self.assertIn("running on node", p.stderr)
+        self.assertEqual(self.runs()[-1]["host"], "node")
 
-    def test_the_usual_time_comes_from_the_latest_runs_not_the_slowest(self):
-        # the node was slow at first and is quick now: its latest 20 runs decide, so it is quicker than here
-        self.log_runs(*[("node", 500)] * 20, *[("node", 10)] * 20, ("local", 30))
-        p, _ = self.run_here("npm run type-check > out.txt 2>&1", busy=False)
-        self.assertIn("running on node", p.stderr)
-
-    def test_a_check_no_quicker_on_the_node_takes_free_tokens_here(self):
-        self.log_runs(("local", 30), ("node", 31))
+    def test_a_check_takes_free_tokens_here_whatever_the_run_log_says(self):
+        self.log_runs(("local", 30), ("node", 10))  # earlier runs were quicker on the node
         p, _ = self.run_here("npm run type-check > out.txt 2>&1", busy=False)
         self.assertNotIn("running on node", p.stderr)
         self.assertEqual(self.runs()[-1]["host"], "local")
-
-    def test_a_check_takes_the_node_when_it_is_about_as_quick_there(self):
-        self.log_runs(("local", 30), ("node", 31))
-        p, _ = self.run_here("npm run type-check > out.txt 2>&1")
-        self.assertIn("running on node", p.stderr)
 
     def test_a_check_inside_a_script_goes_to_the_node_on_its_own(self):
         with open(os.path.join(self.repo, "check.sh"), "w") as f:
