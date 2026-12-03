@@ -225,6 +225,29 @@ def pieces(label):
     return out
 
 
+# A file list a test runner reads back, as the pull request check does: `vitest run $(cat tests.txt)`.
+LISTED = re.compile(r"\$\(\s*cat\s+([^\s()|;&<>$`'\"]+)\s*\)")
+LIST_MAX = 20  # a longer list stays one big run: named files get one worker, and it may be a third of the suite
+
+
+def name_listed(script):
+    """The command with a test runner's `$(cat F)` replaced by the files F names, when F is a short list of files
+    in this folder. It is then sized and placed as the named files it runs, not as a set nobody can see."""
+    def names(m):
+        if not RUNNER.search(re.split(r"[;&|\n]", script[:m.start()])[-1]):
+            return m[0]
+        try:
+            if os.path.getsize(m[1]) > 65536:
+                return m[0]
+            with open(m[1]) as f:
+                words = f.read().split()
+        except OSError:
+            return m[0]
+        plain = all(not w.startswith(("/", "-", "~")) and ".." not in w and os.path.isfile(w) for w in words)
+        return " ".join(map(shlex.quote, words)) if 0 < len(words) <= LIST_MAX and plain else m[0]
+    return LISTED.sub(names, script)
+
+
 def need_of(label):
     """Tokens the command needs, from its text."""
     s = os.environ.get("RUNNER_POOL_SIZE", "").lower()
@@ -1478,6 +1501,8 @@ def remote_exec(plan, fd, node, slot, label, t0):
 
 def run(argv):
     shell = len(argv) == 1
+    if shell:
+        argv = [name_listed(argv[0])]
     label = argv[0] if shell else " ".join(argv)
     if re.match(r"\s*gh(\s|$)", label):
         sys.exit("[runner-pool] wrap only the heavy command itself, not gh")
@@ -1640,7 +1665,7 @@ def main():
     elif a[0] == "--remove-node" and len(a) > 1:
         remove_node(a[1])
     elif a[0] == "--size":
-        print("small" if need_of(" ".join(a[1:])) == 1 else "big")
+        print("small" if need_of(name_listed(" ".join(a[1:]))) == 1 else "big")
     else:
         argv = a[1:] if a[0] == "--" else a
         if not argv:

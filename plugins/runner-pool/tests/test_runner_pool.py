@@ -361,6 +361,48 @@ class SizeTest(unittest.TestCase):
             self.assertEqual(size("git push --no-verify", d), "small")
 
 
+class ListedTest(unittest.TestCase):
+    """`vitest run $(cat tests.txt)`, the pull request check: a short list of files runs as those files."""
+
+    def tree(self, d, n):
+        names = [f"src/t{i}.test.ts" for i in range(n)]
+        os.makedirs(os.path.join(d, "src"))
+        for name in names:
+            open(os.path.join(d, name), "w").close()
+        with open(os.path.join(d, "tests.txt"), "w") as f:
+            f.write("\n".join(names) + "\n")
+        return names
+
+    def ran(self, cmd, d):
+        """The command as runner-pool ran and logged it."""
+        subprocess.run([RUN, cmd], capture_output=True, cwd=d, env=dict(BASE, RUNNER_POOL_DIR=d))
+        with open(os.path.join(d, "runs.jsonl")) as f:
+            return json.loads(f.readlines()[-1])["cmd"]
+
+    def test_a_short_list_of_test_files_is_a_small_run_of_those_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.tree(d, 3)
+            self.assertEqual(size("npx vitest run $(cat tests.txt) > t.log 2>&1", cwd=d), "small")
+            self.assertIn("src/t0.test.ts src/t1.test.ts src/t2.test.ts", self.ran("true vitest run $(cat tests.txt)", d))
+
+    def test_a_long_list_or_one_that_is_not_all_files_here_stays_as_written(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.tree(d, 21)
+            self.assertEqual(size("npx vitest run $(cat tests.txt)", cwd=d), "big")
+        for words in ("src/t0.test.ts src/missing.test.ts", "src/t0.test.ts ../x.test.ts", "/etc/hosts", ""):
+            with tempfile.TemporaryDirectory() as d:
+                self.tree(d, 1)
+                with open(os.path.join(d, "tests.txt"), "w") as f:
+                    f.write(words)
+                self.assertEqual(size("npx vitest run $(cat tests.txt)", cwd=d), "big", words)
+
+    def test_a_file_read_by_anything_but_a_test_runner_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.tree(d, 2)
+            for cmd in ("echo $(cat tests.txt)", "true vitest run; echo $(cat tests.txt)"):
+                self.assertIn("echo $(cat tests.txt)", self.ran(cmd, d))
+
+
 class TokenTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
