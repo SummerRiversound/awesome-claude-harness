@@ -48,10 +48,8 @@ then the tokens here. The working tree as it is (uncommitted edits and new
 files, not ignored ones) goes over as a parentless git commit, npm ci (or uv sync) runs there when
 package-lock.json (or uv.lock) changed, and the check runs with its output streamed back. Ports this
 machine's Docker containers publish are forwarded to the same ports there, so a test reaches the
-database it would reach here. A check takes a free node slot first when the run log shows the node quicker at
-it, else free tokens here first; while it waits, it takes a node slot
-once the node's usual time for it (from the run log) is under the time waited so far plus this machine's
-usual time, so a node much slower at a check takes it only after a long wait here. A repository whose install
+database it would reach here. A check takes free tokens here first; once it has to wait here, it takes a node
+slot as soon as one is free, whatever earlier runs took: keep a kind of check off a slow node with kinds=. A repository whose install
 fails on the node runs here for the next 30 minutes. With no node, a busy node, or a failed
 connection or setup, the check runs here as before.
 
@@ -940,9 +938,8 @@ def acquire_lock(path, label, what):
 
 
 def acquire_tokens(need, label, remote=None):
-    """Local tokens as {index: fd}, or what `remote(prefer)` returned once it returned something. A check tries a node
-    first when its history there beats this machine's (`prefer`), else the tokens here first; while it waits, it takes
-    a node slot when one frees and `remote()` judges the node quicker."""
+    """Local tokens as {index: fd}, or what `remote()` returned once it returned something. A check tries the tokens
+    here first; once it has to wait, it takes a node slot as soon as one is free."""
     mine, qfd, qpath = {}, None, None
     suite = is_suite(label, need)
     if need > 1:
@@ -951,9 +948,7 @@ def acquire_tokens(need, label, remote=None):
     first = True
     try:
         while True:
-            # The first try takes a node only when its history says it is quicker there; after that, while the
-            # check waits here, whenever the node would finish before this machine.
-            got = remote(first) if remote else None
+            got = remote() if remote and not first else None  # this machine first; a node once it would wait here
             if got:
                 for fd in list(mine.values()) + SUITE_FDS:  # what it took while waiting goes back to the pool
                     os.close(fd)
@@ -1339,63 +1334,12 @@ def kind_of(cmd):
     return "other"
 
 
-def tidy(cmd):
-    """A logged command without its output redirections and scratch paths, so reruns compare equal."""
-    cmd = re.sub(r"\s*(?:\d?>>?&?\s*\S+|\|\s*(?:tail|head)\b[^|;&]*)", "", cmd[:160])
-    return re.sub(r"/(?:private/)?tmp/\S+", "<tmp>", cmd).strip()
-
-
-_TIMES = {"at": 0.0, "runs": []}
-
-
-def run_times():
-    """Finished runs from the log as (host, project, command, kind, seconds), re-read at most once a minute."""
-    if time.time() - _TIMES["at"] > 60:
-        out = []
-        try:
-            with open(RUNS) as f:
-                for line in f.readlines()[-3000:]:
-                    try:
-                        r = json.loads(line)
-                    except ValueError:
-                        continue
-                    if r.get("code", 0) < 128 and r.get("ran"):
-                        out.append((r["host"], r.get("cwd"), tidy(r["cmd"]), kind_of(r["cmd"]), r["ran"]))
-        except OSError:
-            pass
-        _TIMES.update(at=time.time(), runs=out)
-    return _TIMES["runs"]
-
-
-def typical(host, project, cmd, kind):
-    """The median run time of this command in this project on that host, else of its kind there (3 runs), or None."""
-    runs = [r for r in run_times() if r[0] == host]
-    for same, least in ((lambda r: r[1] == project and r[2] == cmd, 1), (lambda r: r[3] == kind, 3)):
-        t = sorted([r[4] for r in runs if same(r)][-20:])  # the latest 20, not the 20 slowest
-        if len(t) >= least:
-            return t[len(t) // 2]
-    return None
-
-
-def quicker_there(label, host, waited, prefer=False):
-    """Whether a check that has waited `waited` seconds here should take a slot on `host` now: it should when the
-    node's usual time for it is under that wait plus this machine's usual time. Without history for one side it
-    goes, so a node earns its own history. `prefer` asks before trying the tokens here: only a node whose history
-    says it is quicker than this machine takes the check then, which keeps the tokens here for what only runs here."""
-    project, cmd, kind = os.path.basename(os.getcwd()), tidy(label), kind_of(label)
-    here, there = typical("local", project, cmd, kind), typical(host, project, cmd, kind)
-    if prefer:
-        return here is not None and there is not None and there < here
-    return here is None or there is None or there <= waited + here
-
-
-def remote_slot(plan, label, prefer=False):
-    """A free slot as (fd, node, index) on the usable node with the largest share of its slots free, or None."""
+def remote_slot(plan, label):
+    """A free slot as (fd, node, index) on the usable node with the largest share of its slots free, or None.
+    No guess at where the check ends sooner: run times say how loaded a machine was, not how fast it is."""
     def free_share(n):
         return sum(is_free(slot_path(n["host"], i)) for i in range(n["slots"])) / n["slots"]
     for node in sorted((n for n in plan["nodes"] if not usable(plan, n)), key=free_share, reverse=True):
-        if not quicker_there(label, node["host"], time.time() - START, prefer):
-            continue
         for i in range(node["slots"]):
             fd = try_lock(slot_path(node["host"], i))
             if fd is not None:
@@ -1670,7 +1614,7 @@ def run(argv):
         atexit.register(remove_quietly, PROGRESS["file"])
     svc = acquire_lock(SVC, label, "the shared service stack") if SERVICES and re.search(SERVICES, label) else None
     while True:
-        got = acquire_tokens(need, label, (lambda prefer=False: remote_slot(plan, label, prefer)) if plan else None)
+        got = acquire_tokens(need, label, (lambda: remote_slot(plan, label)) if plan else None)
         if not isinstance(got, tuple):
             break
         note = remote_exec(plan, *got, label, t0)  # exits when the check ran there
