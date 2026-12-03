@@ -162,7 +162,9 @@ def runs_a_tool(seg):
     return not SHOWS.match(seg) or "$(" in seg or "`" in seg
 
 
-RELATED = re.compile(r"\bvitest\s+(?:\S+\s+)*?related\b|--findRelatedTests\b")
+# Narrowed by what changed rather than by name: a file list read from a file or from git (CHANGED's placeholder),
+# --changed, or `vitest list`, which only lists. Big, but not a whole suite.
+RELATED = re.compile(r"\bvitest\s+(?:\S+\s+)*?(?:related|list)\b|--findRelatedTests\b|\s--changed\b|changed-files\.list")
 SINGLE = re.compile(r"\b(?:tsc|pyright|mypy)\b")
 WORKERS = re.compile(r"\s(?:-n|--numprocesses|--workers|-j|--jobs|--maxWorkers|--max-workers)[\s=](\d+)\b")
 # Worker flags count only after a tool that takes them: `tail -n 40` or `nice -n 5` is not a worker count.
@@ -680,6 +682,7 @@ def is_suite(label, need):
     runner is big for other reasons (several files, a compound command) and is not a whole suite."""
     if need <= 1:
         return False
+    label = CHANGED.sub(" changed-files.list ", label)
     segs = [NOT_FILTER.sub(" ", re.sub(r"\d?>>?&?\s*\S+", "", x)) for x in re.split(r"&&|\|\||;|\||\n", label)]
     return any(RUNNER.search(x) and not FILTER.search(x) and not RELATED.search(x) and runs_a_tool(x) for x in segs)
 

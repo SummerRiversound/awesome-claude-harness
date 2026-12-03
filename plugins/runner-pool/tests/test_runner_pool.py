@@ -461,6 +461,13 @@ class TokenTest(unittest.TestCase):
                                   RUNNER_POOL_SUITE_MEM="5", PATH=self.fake_vm_stat(20))
         self.assertEqual([o[1] for o in out], ["s2", "s1"])
 
+    def test_a_run_of_a_listed_or_changed_set_is_not_a_whole_suite(self):
+        # the tests CI picks for a pull request: a file list, --changed, or vitest list; big but not a suite
+        for narrowed in ("true vitest run $(cat /dev/null)", "true vitest run --changed origin/main", "true vitest list --filesOnly"):
+            took, out = self.parallel(["sleep 1.5; true vitest; echo a", f"sleep 0.2; {narrowed}; echo b"],
+                                      gap=0.3, RUNNER_POOL_SIZE="big", RUNNER_POOL_TOKENS="6")
+            self.assertEqual([o[1] for o in out], ["b", "a"], narrowed)
+
     def test_a_related_run_is_not_a_whole_suite(self):
         took, out = self.parallel(["sleep 1.5; true vitest; echo a", "sleep 0.2; true vitest related x.ts; echo b"],
                                   gap=0.3, RUNNER_POOL_SIZE="big", RUNNER_POOL_TOKENS="6")
