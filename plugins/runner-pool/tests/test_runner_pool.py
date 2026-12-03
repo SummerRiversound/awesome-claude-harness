@@ -114,18 +114,25 @@ class GuardTest(unittest.TestCase):
             self.assertEqual(out.stdout.strip(), "")
             self.assertFalse(os.path.exists(os.path.join(home, ".cache", "runner-pool", "guard-errors.log")))
 
-    def test_commit_and_push_are_heavy_only_when_a_hook_runs(self):
+    def test_a_commit_is_heavy_only_when_a_hook_runs(self):
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(["git", "init", "-q", d], check=True)
             self.assertFalse(guard("git commit -m x", d))
-            self.assertFalse(guard("git push", d))
-            for name in ("pre-commit", "pre-push"):
-                make_hook(os.path.join(d, ".git", "hooks", name))
+            make_hook(os.path.join(d, ".git", "hooks", "pre-commit"))
             self.assertTrue(guard("git commit -m x", d))
-            self.assertTrue(guard(f"git -C {d} push origin HEAD", "/tmp"))
+            self.assertTrue(guard(f"git -C {d} commit -m x", "/tmp"))
             self.assertFalse(guard("git commit --no-verify -m x", d))
             self.assertFalse(guard("git commit -nm x", d))
-            self.assertFalse(guard("git push --no-verify", d))
+
+    def test_a_push_that_runs_a_pre_push_hook_is_not_routed(self):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["git", "init", "-q", d], check=True)
+            make_hook(os.path.join(d, ".git", "hooks", "pre-push"))
+            for cmd in ["git push", "git push --force-with-lease origin HEAD", f"git -C {d} push origin HEAD",
+                        "git fetch -q && git rebase origin/main && git push --force-with-lease"]:
+                with self.subTest(cmd=cmd):
+                    self.assertFalse(guard(cmd, d))
+            self.assertTrue(guard("npx vitest run && git push", d))  # the test run is still routed
 
     def test_husky_runs_only_the_hooks_it_has(self):
         with tempfile.TemporaryDirectory() as d:
@@ -143,14 +150,14 @@ class GuardTest(unittest.TestCase):
             d = os.path.realpath(d)
             subprocess.run(["git", "init", "-q", d], check=True)
             os.makedirs(os.path.join(d, "git-hooks"))
-            make_hook(os.path.join(d, "git-hooks", "pre-push"))  # hands over to .git/hooks/pre-push when it exists
+            make_hook(os.path.join(d, "git-hooks", "pre-commit"))  # hands over to .git/hooks/pre-commit when it exists
             cfg = os.path.join(d, "global.gitconfig")
             with open(cfg, "w") as f:
                 f.write(f"[core]\n\thooksPath = {d}/git-hooks\n")
             env = {"GIT_CONFIG_GLOBAL": cfg}
-            self.assertFalse(guard("git push", d, env))
-            make_hook(os.path.join(d, ".git", "hooks", "pre-push"))
-            self.assertTrue(guard("git push", d, env))
+            self.assertFalse(guard("git commit -m x", d, env))
+            make_hook(os.path.join(d, ".git", "hooks", "pre-commit"))
+            self.assertTrue(guard("git commit -m x", d, env))
 
     def test_missing_git_never_blocks(self):
         with tempfile.TemporaryDirectory() as d:
@@ -358,17 +365,25 @@ class SizeTest(unittest.TestCase):
                 self.assertEqual(size(b), "big")
         self.assertEqual(size("npx vitest run", RUNNER_POOL_SIZE="small"), "small")
 
-    def test_a_push_is_big_only_when_a_pre_push_hook_runs(self):
+    def test_a_push_that_runs_a_pre_push_hook_costs_no_tokens(self):
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(["git", "init", "-q", d], check=True)
-            make_hook(os.path.join(d, ".git", "hooks", "pre-commit"))
-            self.assertEqual(size("git add a && git commit -m x && git push -q origin main", d), "small")
-            self.assertEqual(size("git push", d), "small")
             make_hook(os.path.join(d, ".git", "hooks", "pre-push"))
-            self.assertEqual(size("git push", d), "big")
-            self.assertEqual(size("git commit -m x && git push", d), "big")
-            self.assertEqual(size(f"git -C {d} push", "/"), "big")
-            self.assertEqual(size("git push --no-verify", d), "small")
+            for cmd in ["git push", "git push --force-with-lease origin HEAD", "git push --no-verify",
+                        "git add a && git commit -m x && git push -q origin main",
+                        "git fetch -q && git rebase origin/main && git push --force-with-lease"]:
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(size(cmd, d), "none")
+            self.assertEqual(size(f"git -C {d} push", "/"), "none")
+            make_hook(os.path.join(d, ".git", "hooks", "pre-commit"))
+            self.assertEqual(size("git commit -m x && git push", d), "small")  # the hooked commit pays as on its own
+
+    def test_a_chain_of_a_push_and_a_vitest_run_still_pays_for_the_vitest_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["git", "init", "-q", d], check=True)
+            make_hook(os.path.join(d, ".git", "hooks", "pre-push"))
+            self.assertEqual(size("npx vitest run && git push", d), "big")
+            self.assertEqual(size("npx vitest run src/a.test.ts && git push", d), "small")
 
 
 class ListedTest(unittest.TestCase):
@@ -1277,20 +1292,18 @@ class ScriptStepsTest(unittest.TestCase):
         return subprocess.Popen([RUN, cmd], cwd=self.dir, env=self.env,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
 
-    def test_a_push_starts_at_once_and_only_its_hooks_check_waits(self):
+    def test_a_push_runs_its_hooks_check_at_once_while_every_token_is_held(self):
         self.push_repo("#!/bin/sh\necho hook > hook.txt\nvitest run\n")
         held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
-        p = self.push()
         try:
-            self.assertTrue(self.appears("hook.txt", 5))
-            self.assertFalse(self.appears("vitest.txt", 1.5))
+            p = self.push()
+            _, err = p.communicate(timeout=10)
+            self.assertTrue(os.path.exists(os.path.join(self.dir, "vitest.txt")))
+            self.assertNotEqual(p.returncode, 0, err)  # the hook's check failed, so the push did
         finally:
             for fd in held:
                 os.close(fd)
-        _, err = p.communicate(timeout=30)
-        self.assertNotEqual(p.returncode, 0, err)  # the hook's check failed, so the push did
-        with open(os.path.join(self.tokens, "runs.jsonl")) as f:
-            self.assertEqual([json.loads(l)["cmd"] for l in f], ["vitest run"])
+        self.assertFalse(os.path.exists(os.path.join(self.tokens, "runs.jsonl")))  # nothing queued
 
     def test_a_commit_chained_before_a_push_starts_at_once_too(self):
         self.push_repo("#!/bin/sh\necho hook > hook.txt\nvitest run\n")
@@ -1298,8 +1311,7 @@ class ScriptStepsTest(unittest.TestCase):
         p = self.push('git -c user.name=t -c user.email=t@t commit -q --allow-empty -m y && echo "sent=$?" '
                       '&& git push -q origin HEAD:main > push.log 2>&1')
         try:
-            self.assertTrue(self.appears("hook.txt", 5))  # the commit and the push ran; only the hook's check waits
-            self.assertFalse(self.appears("vitest.txt", 1.5))
+            self.assertTrue(self.appears("vitest.txt", 5))  # the commit, the push and its hook's check ran
         finally:
             for fd in held:
                 os.close(fd)
@@ -1311,19 +1323,18 @@ class ScriptStepsTest(unittest.TestCase):
         p = subprocess.Popen([RUN, f"cd {self.dir}; git add -A; git push -q origin HEAD:main"], cwd="/",
                              env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         try:
-            self.assertTrue(self.appears("hook.txt", 5))  # the hook is read from the repository the cd moved to
-            self.assertFalse(self.appears("vitest.txt", 1.5))
+            self.assertTrue(self.appears("vitest.txt", 5))
         finally:
             for fd in held:
                 os.close(fd)
         p.communicate(timeout=30)
 
-    def test_a_cd_to_a_variable_before_a_push_waits_whole(self):
+    def test_a_cd_to_a_variable_before_a_push_starts_at_once_too(self):
         self.push_repo("#!/bin/sh\necho hook > hook.txt\nvitest run\n")
         held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
         p = self.push("W=.; cd $W && git push -q origin HEAD:main")
         try:
-            self.assertFalse(self.appears("hook.txt", 1.5))  # which repository's hook runs is not known before
+            self.assertTrue(self.appears("vitest.txt", 5))
         finally:
             for fd in held:
                 os.close(fd)
@@ -1347,17 +1358,6 @@ class ScriptStepsTest(unittest.TestCase):
     def test_a_check_on_its_own_does_not_take_the_step_path(self):
         p = subprocess.run([RUN, "vitest run"], cwd=self.dir, env=self.env, capture_output=True, text=True, timeout=30)
         self.assertNotIn("each heavy step", p.stderr)
-
-    def test_a_push_whose_hook_calls_a_check_by_path_waits_whole(self):
-        self.push_repo(f"#!/bin/sh\necho hook > hook.txt\n{self.bin}/vitest run\n")
-        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
-        p = self.push()
-        try:
-            self.assertFalse(self.appears("hook.txt", 1.5))
-        finally:
-            for fd in held:
-                os.close(fd)
-        p.communicate(timeout=30)
 
     def test_a_light_call_of_a_step_tool_does_not_queue(self):
         self.script("vitest --version\n")

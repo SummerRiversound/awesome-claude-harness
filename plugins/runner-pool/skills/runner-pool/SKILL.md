@@ -12,11 +12,12 @@ a call only when wrapping would change what runs (a trailing `&`, or a command t
 
 ## How the sharing works
 
-The computer has one pool of tokens, cores minus one by default. A whole suite, build, e2e run or
-hook-running push takes 3 tokens and gets 3 worker processes; a run narrowed to test files or a name
+The computer has one pool of tokens, cores minus one by default. A whole suite, build or e2e run
+takes 3 tokens and gets 3 worker processes; a run narrowed to test files or a name
 filter (not `vitest related` or `jest --findRelatedTests`), a commit (its hooks lint staged files) and prettier, eslint, ruff or markdownlint on named
 files (or on `$(cat list)` / `$(git diff --name-only ...)`) take 1 token and 1 worker; other git
-commands, and a commit or push with no hook to run, take none; an explicit `-n N` or `--workers N` takes N tokens (up to the
+commands, a commit with no hook to run, and any `git push` (even one whose pre-push hook runs tests: a push is
+short and blocks the work after it) take none; an explicit `-n N` or `--workers N` takes N tokens (up to the
 tokens outside the lane). Playwright always counts as big. `runner-pool --size <command>` prints which
 size a command gets. Two tokens (the small-run lane) are kept for 1-token runs, so a small run
 starts at once while a lane token is free, even with big runs queued. Big runs wait in arrival

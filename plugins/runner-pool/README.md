@@ -8,7 +8,7 @@ makes those commands share the cores instead.
 ## What it does
 
 1. A hook checks every Bash and Monitor call. Tests, type checks, builds, e2e runs,
-   `pre-commit run`, and `git commit` or `git push` in a repo whose own hooks run (a global `core.hooksPath`
+   `pre-commit run`, and `git commit` in a repo whose own hooks run (a global `core.hooksPath`
    dispatcher does not count, even inside the repo that ships it), are rewritten
    to run through `runner-pool` (a leading `cd <dir> &&` stays outside), and the Bash timeout is
    raised to two hours so the run can wait for tokens. Claude does not have to resend anything.
@@ -17,12 +17,15 @@ makes those commands share the cores instead.
    background with `&`, or one that already calls `runner-pool` in part), the call is sent back
    with the command to use instead.
 2. `runner-pool` takes tokens from one pool shared by every session (cores minus one). A whole
-   suite, build or hook-running push takes 3; a run narrowed to a test file or test name (not `vitest related`, which can pull in much of the
+   suite or build takes 3; a run narrowed to a test file or test name (not `vitest related`, which can pull in much of the
    suite; a test runner's `$(cat list)` counts as the files it names when the list holds at most 20 files
    of this folder, and is then sent to a node like them), a commit
    (its hooks lint staged files), a package install (`npm ci`, `pnpm install`) and a formatter or linter on named files (or on `$(cat list)` or
-   `$(git diff --name-only ...)`) take 1; other git commands, and a commit or push with no hook to
-   run, cost nothing. Two tokens are
+   `$(git diff --name-only ...)`) take 1; other git commands, and a commit with no hook to
+   run, cost nothing. A `git push` costs nothing and never waits, even when its pre-push hook runs
+   tests: a push is short and blocks the work after it, so it starts at once and its hook's checks
+   run on the machine as it is. A chain of a push and other git commands is not wrapped; one that
+   also runs a test or build pays for that part as usual. Two tokens are
    kept for those small runs, so a quick check never waits behind a queue of whole suites. When
    the pool is empty the run waits; whole suites and builds go in arrival order, and small runs
    cannot take the shared tokens a waiting one needs. A run gives up after 30 minutes, naming who
@@ -31,13 +34,11 @@ makes those commands share the cores instead.
    name (`npx`, `npm`, `vitest`, `pytest`, `uv`, `tsc`, `eslint` and the like): the script starts at
    once, and each of those calls queues on its own, small or big, and may go to a node, while its
    edits, commits and echoes never wait. A script that starts a heavy step by path or through a
-   variable (`.venv/bin/python -m pytest`), pushes, or runs another script waits as one big run.
+   variable (`.venv/bin/python -m pytest`) or runs another script waits as one big run.
    A script the hook cannot read before it runs (one the same command writes first, or one named
    through a variable such as `bash $S/check.sh`) is wrapped too and runs the same way, its calls
    by name each queuing on their own.
-   A `git push` whose pre-push hook calls its checks the same way starts at once too, and the
-   hook's checks queue on their own (and may go to a node). So does a chain such as
-   `F="a.test.ts b.test.ts"; npx vitest run $F` or `cd <dir>; git add f; git commit -m x; git push`:
+   So does a chain such as `F="a.test.ts b.test.ts"; npx vitest run $F`:
    each tool called by name queues alone, sized and placed by its arguments as the shell expands
    them, while the light steps around it run at once.
 3. The run gets as many worker processes as tokens: it sets the caps vitest, pytest-xdist,

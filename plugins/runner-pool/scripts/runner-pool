@@ -6,17 +6,19 @@
   runner-pool --status                   tokens, who holds them, who waits, load, free memory
   runner-pool --status --json            the same as one JSON object
   runner-pool --reap [--kill]            your orphaned test/build processes (parent gone, >30 min)
-  runner-pool --size <command>           print the size runner-pool would give the command
+  runner-pool --size <command>           print the size runner-pool would give the command (none, small, big)
   runner-pool --add-node <ssh host> [slots=N] [workers=N] [checks=npm,uv] [kinds=check,lint]   check a machine and send checks to it too
   runner-pool --remove-node <ssh host>
 
 Every session on this computer draws from one pool of RUNNER_POOL_TOKENS tokens (default: cores - 1).
-A whole suite, build, e2e run or a push that runs a pre-push hook takes RUNNER_POOL_BIG tokens
+A whole suite, build or e2e run takes RUNNER_POOL_BIG tokens
 (default 3); a run narrowed to test files or a name filter (-t, -k, -g, a test file path, file::test; not `vitest
 related` or `jest --findRelatedTests`, which can pull in much of the suite), a
 lone tsc/pyright/mypy, a commit (its hooks lint staged files) and prettier, eslint, ruff or
 markdownlint on named files (or on `$(cat list)` / `$(git diff --name-only ...)`) take 1. Other git
-commands, and a commit or push with no hook to run, cost nothing. An explicit worker count (-n 4, --workers 4, -j 4) takes that many.
+commands, and a commit with no hook to run, cost nothing. A git push costs nothing and never waits, even when its
+pre-push hook runs checks: it is short and blocks the work after it, so a push with only other git commands runs at
+once. An explicit worker count (-n 4, --workers 4, -j 4) takes that many.
 Playwright always counts as big. RUNNER_POOL_SIZE=small|big overrides the guess.
 
 The run gets as many worker processes as tokens through RUNNER_POOL_WORKERS and the caps vitest,
@@ -256,18 +258,19 @@ def need_of(label):
     explicit = [int(n) for x in segs for m in [TAKES_WORKERS.search(x)] if m for n in WORKERS.findall(x[m.end():])]
     if explicit:
         return max(1, min(SHARED, max(explicit)))
-    cwd, work, dropped = os.getcwd(), [], False
+    cwd, work, dropped, push = os.getcwd(), [], False, False
     for x in segs:
         w = x.split()
         if w[:1] == ["cd"] and len(w) > 1:
             cwd = os.path.join(cwd, os.path.expanduser(w[1].strip("'\"")))
         git = GIT.search(x)
-        if git and not (git.group(1) in ("commit", "push") and hook_runs(x, cwd)):
-            dropped = True  # status, add, log...; a commit or push with no hook to run costs nothing
+        if git and not (git.group(1) == "commit" and hook_runs(x, cwd)):
+            dropped = True  # status, add, log, push...; a commit with no hook to run costs nothing
+            push |= git.group(1) == "push"
         elif TOOL.search(x) and runs_a_tool(x):
             work.append(x)
     if not work:
-        return 1 if dropped else BIG
+        return 0 if push else 1 if dropped else BIG  # a push with only light git commands does not queue
     segs = work
 
     def small(seg, depth=0):
@@ -280,7 +283,7 @@ def need_of(label):
         if re.search(r"\bplaywright\b|[:\s]e2e\b", seg):
             return False  # spreads over its own workers whatever the filter
         if COMMIT.search(seg):
-            return True  # its hooks lint staged files; a hooked push stays big (its hooks run whole checks)
+            return True  # its hooks lint staged files
         if re.search(r"\b(?:npm|pnpm|yarn|bun)\s+(?:ci|install|i)(?=\s|$)", seg):
             return True  # mostly downloads and file writes: one core is enough
         lint = LINTER.search(seg)
@@ -322,8 +325,7 @@ def guard():
 
 
 def hook_runs(seg, cwd):
-    """Whether a git commit or push segment runs a repo hook, judged as the guard judges it.
-    True when that cannot be told, so an unknown push stays big."""
+    """Whether a git commit segment runs a repo hook, judged as the guard judges it. True when that cannot be told."""
     try:
         g = guard()
         w, _ = g.strip_prefix(g.words_of(seg))
@@ -355,46 +357,20 @@ def steps_only(g, body, cwd, depth=0):
     return True
 
 
-def push_hook(g, w, cwd=None):
-    """The text of the pre-push hook a `git push` run in `cwd` runs, or None when it is not a push, runs no hook of
-    the repository's own, or goes through a global dispatcher whose calls cannot be read."""
-    cwd = here = cwd or os.getcwd()
-    i = 1
-    while i < len(w) and w[i].startswith("-"):
-        if w[i] in ("-C", "-c") and i + 1 < len(w):
-            if w[i] == "-C":
-                cwd = os.path.join(cwd, os.path.expanduser(w[i + 1]))
-            i += 1
-        i += 1
-    if w[i:i + 1] != ["push"] or not g.git_heavy(w, here):
-        return None
-    paths = g.git_paths(cwd, "pre-push")
-    if not paths or g.hooks_path_scope(cwd) in ("global", "system"):
-        return None
-    top, common, runs = paths
-    hook = os.path.join(top, ".husky", "pre-push") if f"{os.sep}.husky{os.sep}_{os.sep}" in runs else runs
-    try:
-        with open(hook, errors="replace") as f:
-            return top, f.read(256 * 1024)
-    except OSError:
-        return None
-
-
 def stepwise(label):
     """True when the command can run without tokens while each heavy step in it queues on its own: every heavy part is
-    a `git push` whose pre-push hook, or a shell script (`bash f`, `sh f`) whose text, calls each heavy step's tool by
-    name as one of STEP_TOOLS; a script it cannot read yet (one the command writes first, or a $VAR path), whose tool
-    calls only the stand-ins can catch; or, in a chain, a STEP_TOOLS call, which the stand-in queues with its
-    variables expanded (`F="a b"; vitest run $F` is sized and placed by a and b). A heavy step it cannot catch (a path
-    such as .venv/bin/python -m pytest, make) keeps the whole command under one hold, and so does a cd to a variable
-    before a push, since which repository's hook runs is not known before it runs."""
-    if not re.search(r"(?:^|[\s;&|(])(?:(?:\S*/)?(?:ba|z|da)?sh|git)\s|[;&\n].*(?:^|[\s;&|(])(?:%s)\s"
+    a shell script (`bash f`, `sh f`) whose text calls each heavy step's tool by name as one of STEP_TOOLS; a script it
+    cannot read yet (one the command writes first, or a $VAR path), whose tool calls only the stand-ins can catch; or,
+    in a chain, a STEP_TOOLS call, which the stand-in queues with its variables expanded (`F="a b"; vitest run $F` is
+    sized and placed by a and b). A heavy step it cannot catch (a path such as .venv/bin/python -m pytest, make) keeps
+    the whole command under one hold."""
+    if not re.search(r"(?:^|[\s;&|(])(?:\S*/)?(?:ba|z|da)?sh\s|[;&\n].*(?:^|[\s;&|(])(?:%s)\s"
                      % "|".join(STEP_TOOLS), label, re.S):
-        return False  # no script, push or chained step tool: skip loading the guard
+        return False  # no script or chained step tool: skip loading the guard
     try:
         g = guard()
         segs = g.segments(g.strip_heredocs(label))
-        cwd, blind, steps, tools = os.getcwd(), False, 0, 0
+        cwd, steps, tools = os.getcwd(), 0, 0
         for seg in segs:
             w, bypass = g.strip_prefix(g.words_of(re.sub(r"\d?>>?&?\s*\S+", "", seg)))
             if not w:
@@ -403,17 +379,9 @@ def stepwise(label):
                 return False
             head = os.path.basename(w[0])
             if head == "cd":
-                to = w[1] if len(w) > 1 else "~"
-                cwd, blind = os.path.join(cwd, os.path.expanduser(to)), blind or "$" in to or "`" in to
+                cwd = os.path.join(cwd, os.path.expanduser(w[1] if len(w) > 1 else "~"))
                 continue
-            if head == "git" and blind and "push" in w:
-                return False
-            hook = push_hook(g, w, cwd) if head == "git" else None
-            if hook:
-                if not steps_only(g, hook[1], hook[0]):
-                    return False
-                steps += 1
-            elif head in g.SHELLS and g.script_word(w):
+            if head in g.SHELLS and g.script_word(w):
                 # `bash f` or `sh f` only: an executable called by path may be a tool that happens to be a shell script.
                 path = g.script_file(w, cwd)
                 if path:
@@ -425,7 +393,7 @@ def stepwise(label):
                 steps += 1
             elif w[0] in STEP_TOOLS:
                 tools += 1
-            elif TOOL.search(seg) and runs_a_tool(seg) and not (head == "git" and need_of(seg) == 1):
+            elif TOOL.search(seg) and runs_a_tool(seg) and not (head == "git" and need_of(seg) <= 1):
                 return False  # a check called by path runs past the stand-ins; a commit's hook calls go through them
         return steps > 0 or (tools > 0 and len(segs) > 1)
     except Exception:
@@ -1599,6 +1567,12 @@ def run(argv):
     if stepwise(script):
         run_steps(script)
     need, t0, note = need_of(label), time.time(), None
+    if need == 0:  # a push and light git commands: run now, holding nothing
+        try:
+            os.execvp("bash", ["bash", "-c", argv[0]]) if shell else os.execvp(argv[0], argv)
+        except FileNotFoundError:
+            print(f"[runner-pool] command not found: {argv[0]}", file=sys.stderr)
+            sys.exit(127)
     plan = remote_plan(argv, label)
     if plan:
         why = [usable(plan, n) for n in plan["nodes"]]
@@ -1757,7 +1731,7 @@ def main():
     elif a[0] == "--remove-node" and len(a) > 1:
         remove_node(a[1])
     elif a[0] == "--size":
-        print("small" if need_of(name_listed(" ".join(a[1:]))) == 1 else "big")
+        print({0: "none", 1: "small"}.get(need_of(name_listed(" ".join(a[1:]))), "big"))
     else:
         argv = a[1:] if a[0] == "--" else a
         if not argv:
