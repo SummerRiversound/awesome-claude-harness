@@ -65,7 +65,7 @@ class GuardTest(unittest.TestCase):
         for cmd in ["runner-pool -- npx vitest run", "~/.claude/scripts/runner-pool 'npm test && npm run build'",
                     "cd web && /x/runner-pool -- npm test", "echo 'npx vitest run'", "rg pytest src",
                     "cat > f.sh <<'EOF'\npytest tests\nnpm run build\nEOF", "npx vitest --version",
-                    "RUNNER_POOL_BYPASS=1 npx vitest run", "pytest --co -q", "npm run dev", "git status",
+                    "pytest --co -q", "npm run dev", "git status",
                     "docker compose up -d", "mvn -v", "./gradlew --version", "./gradlew tasks", "tsc -v",
                     "make -n test", "npm run build-docs", "echo a # ; npm test", "turbo dev", "pnpm install",
                     "npm install typescript", "pytest --help", "npm run test:watch", "npx vitest --watch",
@@ -73,7 +73,8 @@ class GuardTest(unittest.TestCase):
                     "docker compose logs build", "make clean", "npx webpack serve", "tail -n 40 log",
                     "npx webpack-dev-server", "npx webpack -w", "make -v", "make all-clean", "command -v pytest",
                     "npx vitest watch", "cargo watch -x test",
-                    "git commit -m \"$(cat <<'EOF'\nrun npm test\nEOF\n)\""]:
+                    "git commit -m \"$(cat <<'EOF'\nrun npm test\nEOF\n)\"",
+                    "npm run lint", "npx eslint .", "npm run lint:missing-keys --silent"]:
             with self.subTest(cmd=cmd):
                 self.assertFalse(guard(cmd))
 
@@ -85,7 +86,7 @@ class GuardTest(unittest.TestCase):
             make_hook(os.path.join(d, "self.sh"), "#!/bin/bash\nrunner-pool -- npm test\n")
             make_hook(os.path.join(d, "tool.py"), "#!/usr/bin/env python3\npytest = 1\n")
             with open(os.path.join(d, "plain.sh"), "w") as f:
-                f.write("npm run lint\n")
+                f.write("npm run build\n")
             for cmd in ["bash full.sh /wt", f"bash {d}/full.sh /wt", "sh -e full.sh", "zsh full.sh",
                         "bash -o pipefail full.sh", "./full.sh /wt", "timeout 600 bash full.sh",
                         "nohup bash full.sh > log", "bash outer.sh", "sh plain.sh", "bash -c 'bash full.sh'"]:
@@ -93,7 +94,7 @@ class GuardTest(unittest.TestCase):
                     self.assertTrue(guard(cmd, d))
             for cmd in ["runner-pool bash full.sh /wt", "runner-pool -- ./full.sh", "bash light.sh", "./light.sh",
                         "bash self.sh", "bash", "bash --version", "bash -s < full.sh", "cat full.sh",
-                        "RUNNER_POOL_BYPASS=1 bash full.sh", "./tool.py", "source plain.sh"]:
+                        "./tool.py", "source plain.sh"]:
                 with self.subTest(cmd=cmd):
                     self.assertFalse(guard(cmd, d))
 
@@ -114,57 +115,42 @@ class GuardTest(unittest.TestCase):
             self.assertEqual(out.stdout.strip(), "")
             self.assertFalse(os.path.exists(os.path.join(home, ".cache", "runner-pool", "guard-errors.log")))
 
-    def test_a_commit_is_heavy_only_when_a_hook_runs(self):
+    def test_a_commit_or_push_is_never_routed_whatever_hooks_it_runs(self):
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(["git", "init", "-q", d], check=True)
-            self.assertFalse(guard("git commit -m x", d))
-            make_hook(os.path.join(d, ".git", "hooks", "pre-commit"))
-            self.assertTrue(guard("git commit -m x", d))
-            self.assertTrue(guard(f"git -C {d} commit -m x", "/tmp"))
-            self.assertFalse(guard("git commit --no-verify -m x", d))
-            self.assertFalse(guard("git commit -nm x", d))
-
-    def test_a_push_that_runs_a_pre_push_hook_is_not_routed(self):
-        with tempfile.TemporaryDirectory() as d:
-            subprocess.run(["git", "init", "-q", d], check=True)
-            make_hook(os.path.join(d, ".git", "hooks", "pre-push"))
-            for cmd in ["git push", "git push --force-with-lease origin HEAD", f"git -C {d} push origin HEAD",
+            for name in ("pre-commit", "pre-push"):
+                make_hook(os.path.join(d, ".git", "hooks", name))
+            for cmd in ["git commit -m x", f"git -C {d} commit -m x", "git push", "git push --force-with-lease origin HEAD",
+                        "git add a && git commit -q -m 'runner-pool fix | npm test' && git push -q -u origin b 2>&1",
                         "git fetch -q && git rebase origin/main && git push --force-with-lease"]:
                 with self.subTest(cmd=cmd):
-                    self.assertFalse(guard(cmd, d))
+                    self.assertEqual(hook_output(cmd, d), {})
             self.assertTrue(guard("npx vitest run && git push", d))  # the test run is still routed
 
-    def test_husky_runs_only_the_hooks_it_has(self):
-        with tempfile.TemporaryDirectory() as d:
-            subprocess.run(["git", "init", "-q", d], check=True)
-            os.makedirs(os.path.join(d, ".husky", "_"))
-            for name in ("pre-commit", "pre-push"):  # husky 9 writes a stub for every hook
-                make_hook(os.path.join(d, ".husky", "_", name))
-            make_hook(os.path.join(d, ".husky", "pre-commit"), "npx lint-staged\n")
-            subprocess.run(["git", "-C", d, "config", "core.hooksPath", ".husky/_"], check=True)
-            self.assertTrue(guard("git commit -m x", d))
-            self.assertFalse(guard("git push", d))
+    def test_one_test_file_runs_at_once_and_more_than_that_is_routed(self):
+        for cmd in ["npx vitest run src/a.test.ts", "uv run pytest tests/test_x.py -q", "pytest tests/test_x.py::test_y",
+                    "npx vitest run src/a.test.tsx --reporter dot", "pytest tests/test_x.py -k login",
+                    "npx jest src/a.test.ts"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(hook_output(cmd), {})
+        for cmd in ["npx vitest run src/a.test.ts src/b.test.ts", "pytest tests/test_x.py -n 4", "npx vitest run src",
+                    "npx vitest related src/a.ts", "pytest tests -k login", "npx vitest run src/a.test.ts && npm run build"]:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(guard(cmd))
 
-    def test_a_global_hooks_dispatcher_inside_the_repo_is_not_the_repos_hook(self):
+    def test_the_bypass_is_refused_outside_a_checkout_of_this_plugin(self):
         with tempfile.TemporaryDirectory() as d:
-            d = os.path.realpath(d)
-            subprocess.run(["git", "init", "-q", d], check=True)
-            os.makedirs(os.path.join(d, "git-hooks"))
-            make_hook(os.path.join(d, "git-hooks", "pre-commit"))  # hands over to .git/hooks/pre-commit when it exists
-            cfg = os.path.join(d, "global.gitconfig")
-            with open(cfg, "w") as f:
-                f.write(f"[core]\n\thooksPath = {d}/git-hooks\n")
-            env = {"GIT_CONFIG_GLOBAL": cfg}
-            self.assertFalse(guard("git commit -m x", d, env))
-            make_hook(os.path.join(d, ".git", "hooks", "pre-commit"))
-            self.assertTrue(guard("git commit -m x", d, env))
-
-    def test_missing_git_never_blocks(self):
-        with tempfile.TemporaryDirectory() as d:
-            subprocess.run(["git", "init", "-q", d], check=True)
-            make_hook(os.path.join(d, ".git", "hooks", "pre-commit"))
-            self.assertTrue(guard("git commit -m x", d))
-            self.assertFalse(guard("git commit -m x", d, env={"PATH": "/nonexistent"}))
+            os.makedirs(os.path.join(d, "plugins", "runner-pool", "hooks"))
+            open(os.path.join(d, "plugins", "runner-pool", "hooks", "guard.py"), "w").close()
+            for cmd in ["RUNNER_POOL_BYPASS=1 npx vitest run", "RUNNER_POOL_BYPASS=1 git status",
+                        "bash -c 'RUNNER_POOL_BYPASS=1 npm test'", f"cd /tmp && RUNNER_POOL_BYPASS=1 npm test"]:
+                with self.subTest(cmd=cmd):
+                    out = hook_output(cmd, "/tmp" if cmd.startswith("cd") else os.path.dirname(d))
+                    self.assertEqual(out.get("permissionDecision"), "deny")
+                    self.assertIn("only for testing the runner-pool plugin", out["permissionDecisionReason"])
+            self.assertEqual(hook_output("RUNNER_POOL_BYPASS=1 npx vitest run", os.path.join(d, "plugins")), {})
+            self.assertEqual(hook_output(f"cd {d} && RUNNER_POOL_BYPASS=1 npm test", "/tmp"), {})
+            self.assertEqual(hook_output("rg RUNNER_POOL_BYPASS=1 ~/.claude"), {})  # searching for it is fine
 
     def test_inner_hook_checks_the_wrapped_command_in_its_directory(self):
         with tempfile.TemporaryDirectory() as d:
@@ -258,6 +244,7 @@ class RewriteTest(unittest.TestCase):
                 out = hook_output(cmd)
                 self.assertEqual(out.get("permissionDecision"), "deny")
                 self.assertNotIn("updatedInput", out)
+                self.assertIn(f"`{Q} 'npm test'`", out["permissionDecisionReason"])  # the exact command to run
         self.assertIsNotNone(rewritten("npm test > log 2>&1 && cat log &> /dev/null"))
 
     def test_a_monitor_command_is_wrapped_without_a_bash_timeout(self):
@@ -337,14 +324,9 @@ class SizeTest(unittest.TestCase):
                  "npx vitest run src/a.test.tsx > /tmp/out 2>&1; tail -5 /tmp/out", "npm test -- src/a.test.ts",
                  "npm run test:unit -- -t foo", "pytest tests/test_a.py -n 1",
                  "npx vitest run src/a.test.ts 2>&1 | tail -n 40", "go test ./pkg/x -run TestFoo",
-                 "git commit -m x", "git -C /wt commit -q -m 'fix push'",
                  "npx prettier --check src/a.ts && npx eslint src/a.ts src/b.tsx",
                  "npx eslint --max-warnings 0 src/a.ts", "ruff check app/x.py", "uv run ruff format app/x.py",
                  "npx markdownlint-cli2 docs/a.md", "markdownlint README.md",
-                 "npm ci --no-audit --no-fund", "pnpm install --frozen-lockfile", "npm ci --prefix /tmp/x",
-                 'git add a.ts && git commit -q -m "x" 2>&1 | rg -v "^\\[|npm warn"; git log --oneline -1',
-                 "git commit -q -m 'fix: keep a; and | npm test in the message'",
-                 "git add a && git commit -m x", "git status && git add -A && git commit -qm x && git log -1",
                  "npx prettier --write $(cat /tmp/changed)", "npx eslint `cat /tmp/changed`",
                  "npx eslint $(git diff --name-only origin/main -- '*.ts' | rg -v d.ts)"]
         big = ["npx vitest run", "uv run pytest tests/", "npx vitest run src/pages src/components",
@@ -366,6 +348,21 @@ class SizeTest(unittest.TestCase):
                 self.assertEqual(size(b), "big")
         self.assertEqual(size("npx vitest run", RUNNER_POOL_SIZE="small"), "small")
 
+    def test_git_and_package_installs_cost_no_tokens_and_an_unknown_command_takes_one(self):
+        for cmd in ["git commit -m x", "git -C /wt commit -q -m 'fix push'", "npm ci --no-audit --no-fund",
+                    "pnpm install --frozen-lockfile", "npm ci --prefix /tmp/x",
+                    'git add a.ts && git commit -q -m "x" 2>&1 | rg -v "^\\[|npm warn"; git log --oneline -1',
+                    "git commit -q -m 'fix: keep a; and | npm test in the message'",
+                    "git add a && git commit -m x", "git status && git add -A && git commit -qm x && git log -1"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(size(cmd), "none")
+        self.assertEqual(size("node scripts/check-keys.mjs"), "small")
+        with tempfile.TemporaryDirectory() as d:
+            make_hook(os.path.join(d, "light.sh"), "#!/bin/bash\n# runs npm test in CI\ngit status\nnode check.mjs\n")
+            make_hook(os.path.join(d, "full.sh"), "#!/bin/bash\nset -e\n.venv/bin/python -m pytest tests\n")
+            self.assertEqual(size("bash light.sh", d), "small")
+            self.assertEqual(size("./full.sh", d), "big")
+
     def test_a_push_that_runs_a_pre_push_hook_costs_no_tokens(self):
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(["git", "init", "-q", d], check=True)
@@ -377,7 +374,7 @@ class SizeTest(unittest.TestCase):
                     self.assertEqual(size(cmd, d), "none")
             self.assertEqual(size(f"git -C {d} push", "/"), "none")
             make_hook(os.path.join(d, ".git", "hooks", "pre-commit"))
-            self.assertEqual(size("git commit -m x && git push", d), "small")  # the hooked commit pays as on its own
+            self.assertEqual(size("git commit -m x && git push", d), "none")  # a hooked commit runs at once too
 
     def test_a_chain_of_a_push_and_a_vitest_run_still_pays_for_the_vitest_run(self):
         with tempfile.TemporaryDirectory() as d:
@@ -631,25 +628,49 @@ class TokenTest(unittest.TestCase):
         path = os.path.join(self.dir, "settings")
         with open(path, "w") as f:
             f.write("# sizes\nRUNNER_POOL_SIZE=small\nNOT_OURS=1\n")
-        out = []  # a bare echo is sized big (2 workers here) unless something says otherwise
+        out = []  # the settings file sizes a bare echo small; the environment's big wins
         self.go("echo $RUNNER_POOL_WORKERS $NOT_OURS", out, RUNNER_POOL_SETTINGS=path)
         self.go("echo $RUNNER_POOL_WORKERS", out, RUNNER_POOL_SETTINGS=path, RUNNER_POOL_SIZE="big")
         self.assertEqual([o[1] for o in out], ["1", "2"])  # read from the file, only RUNNER_POOL_ keys; the env wins
 
-    def test_gives_up_after_wait_limit(self):
+    def test_a_run_past_the_wait_limit_keeps_its_place_and_starts(self):
         out = []
-        t = threading.Thread(target=self.go, args=("sleep 4", out), kwargs={"RUNNER_POOL_SIZE": "big", "RUNNER_POOL_BIG": "3"})
+        t = threading.Thread(target=self.go, args=("sleep 3", out), kwargs={"RUNNER_POOL_SIZE": "big", "RUNNER_POOL_BIG": "3"})
         t.start()
         time.sleep(0.5)
-        r = subprocess.run([RUN, "true"], env=dict(self.env, RUNNER_POOL_WAIT_MAX="1"), capture_output=True, text=True)
+        r = subprocess.run([RUN, "echo ran"], env=dict(self.env, RUNNER_POOL_WAIT_MAX="1"), capture_output=True, text=True)
         t.join()
-        self.assertEqual(r.returncode, 75)
-        self.assertIn("sleep 4", r.stderr)  # who held the tokens
-        self.assertIn("narrow", r.stderr)
-        self.assertIn("retry", r.stderr)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "ran"))
+        self.assertIn("still waiting", r.stderr)
+        self.assertIn("sleep 3", r.stderr)  # who held the tokens
+
+    def test_a_wait_whose_shell_is_gone_leaves_the_queue(self):
+        holder = subprocess.Popen([RUN, "sleep 8"], env=dict(self.env, RUNNER_POOL_SIZE="big", RUNNER_POOL_BIG="3"))
+        try:
+            shell = subprocess.Popen(["bash", "-c", f"{Q} 'echo ran' & echo $!; wait"], stdout=subprocess.PIPE, text=True,
+                                     env=dict(self.env, RUNNER_POOL_SIZE="big"))
+            pid = int(shell.stdout.readline())
+            status = lambda: json.loads(subprocess.run([RUN, "--status", "--json"], capture_output=True, text=True,
+                                                       env=self.env).stdout)["waiting"]
+            for _ in range(50):
+                if status():
+                    break
+                time.sleep(0.1)
+            self.assertEqual([w["pid"] for w in status()], [pid])
+            shell.kill()
+            shell.wait()
+            shell.stdout.close()
+            for _ in range(50):
+                if not status():
+                    break
+                time.sleep(0.1)
+            self.assertEqual(status(), [])
+        finally:
+            holder.kill()
+            holder.wait()
 
     def test_tokens_stay_taken_when_the_wrapper_is_killed(self):
-        p = subprocess.Popen([RUN, "sleep 8"], env=dict(self.env, RUNNER_POOL_SIZE="big", RUNNER_POOL_BIG="3"))
+        p = subprocess.Popen([RUN, "sleep 4"], env=dict(self.env, RUNNER_POOL_SIZE="big", RUNNER_POOL_BIG="3"))
         for _ in range(100):  # until it holds them: a fixed pause loses the race on a busy machine
             if json.loads(subprocess.run([RUN, "--status", "--json"], capture_output=True, text=True,
                                          env=self.env).stdout)["tokens_in_use"] == 3:
@@ -657,8 +678,10 @@ class TokenTest(unittest.TestCase):
             time.sleep(0.1)
         p.kill()
         p.wait()
+        t0 = time.time()
         r = subprocess.run([RUN, "true"], env=dict(self.env, RUNNER_POOL_WAIT_MAX="1"), capture_output=True)
-        self.assertEqual(r.returncode, 75)
+        self.assertEqual(r.returncode, 0)
+        self.assertGreater(time.time() - t0, 2.0)  # it waited for the orphaned command to end
 
     def test_worker_caps_and_exit_codes(self):
         env = dict(self.env, RUNNER_POOL_SIZE="big", RUNNER_POOL_BIG="2", MAKEFLAGS="-j1 -s")
@@ -769,6 +792,38 @@ class StatusJsonTest(unittest.TestCase):
             self.assertEqual([h["log"] for h in d["holders"]], [os.path.join(os.path.realpath(self.dir), "out.log")])
         finally:
             p.wait()
+
+    def test_health_counts_tokens_the_queue_and_last_hours_waits(self):
+        with open(os.path.join(self.dir, "runs.jsonl"), "w") as f:
+            for waited in (2, 10, 600):
+                f.write(json.dumps({"start": time.strftime("%Y-%m-%dT%H:%M:%S"), "host": "local", "waited": waited}) + "\n")
+            f.write(json.dumps({"start": "2020-01-01T00:00:00", "host": "local", "waited": 9999}) + "\n")
+        self.env["RUNNER_POOL_NODES"] = os.path.join(self.dir, "none")
+        big = dict(self.env, RUNNER_POOL_SIZE="big")
+        first = subprocess.Popen([RUN, "sleep 6"], env=big)
+        second = None
+        try:
+            for _ in range(50):
+                if json.loads(self.status("--json"))["holders"]:
+                    break
+                time.sleep(0.1)
+            second = subprocess.Popen([RUN, "true"], env=big)
+            for _ in range(50):
+                d = json.loads(subprocess.run([RUN, "--health", "--json"], capture_output=True, text=True, env=self.env).stdout)
+                if d["queue"]:
+                    break
+                time.sleep(0.1)
+            self.assertEqual((d["tokens"], d["queue"], d["runs_last_hour"], d["wait_median_s"], d["wait_max_s"]),
+                             (3, 1, 3, 10, 600))
+            self.assertGreaterEqual(d["tokens_in_use"], 2)
+            text = subprocess.run([RUN, "--health"], capture_output=True, text=True, env=self.env).stdout
+            self.assertIn("queue: 1 big run(s) waiting", text)
+            self.assertIn("longest 10m00s", text)
+        finally:
+            for p in (first, second):
+                if p and p.poll() is None:
+                    p.terminate()
+                    p.wait(5)
 
     def test_plain_status_stays_text(self):
         out = self.status()

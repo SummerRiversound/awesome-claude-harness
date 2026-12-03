@@ -7,30 +7,31 @@ makes those commands share the cores instead.
 
 ## What it does
 
-1. A hook checks every Bash and Monitor call. Tests, type checks, builds, e2e runs,
-   `pre-commit run`, and `git commit` in a repo whose own hooks run (a global `core.hooksPath`
-   dispatcher does not count, even inside the repo that ships it), are rewritten
+1. A hook checks every Bash and Monitor call. Tests, type checks, builds, e2e runs and
+   `pre-commit run` are rewritten
    to run through `runner-pool` (a leading `cd <dir> &&` stays outside), and the Bash timeout is
    raised to two hours so the run can wait for tokens. Claude does not have to resend anything.
    The hook only changes the command: your permission rules still decide whether it runs, now
    against the wrapped command. Where wrapping would change what runs (a command sent to the
    background with `&`, or one that already calls `runner-pool` in part), the call is sent back
-   with the command to use instead.
+   with the exact command to use instead. Git commands (a commit or push too, whatever its hooks
+   run), linters, `npm run lint` and a run of one test file are left alone: they are short and
+   block the work after them. `RUNNER_POOL_BYPASS=1` is refused outside a checkout of this
+   repository, where it exists only to test the queue itself.
 2. `runner-pool` takes tokens from one pool shared by every session (cores minus one). A whole
    suite or build takes 3; a run narrowed to a test file or test name (`vitest related <files>` counts as the
    test files whose imports reach those files: up to 20 is narrowed, more is big and goes to a node as a
    suite; `jest --findRelatedTests` stays big; a test runner's `$(cat list)` counts as the files it names when the list holds at most 20 files
-   of this folder, and is then sent to a node like them), a commit
-   (its hooks lint staged files), a package install (`npm ci`, `pnpm install`) and a formatter or linter on named files (or on `$(cat list)` or
-   `$(git diff --name-only ...)`) take 1; other git commands, and a commit with no hook to
-   run, cost nothing. A `git push` costs nothing and never waits, even when its pre-push hook runs
-   tests: a push is short and blocks the work after it, so it starts at once and its hook's checks
-   run on the machine as it is. A chain of a push and other git commands is not wrapped; one that
-   also runs a test or build pays for that part as usual. Two tokens are
+   of this folder, and is then sent to a node like them) and a formatter or linter on named files (or on `$(cat list)` or
+   `$(git diff --name-only ...)`) take 1, and so does a command whose tools it cannot name (one node script);
+   a shell script is sized by what it runs. Git commands and package installs (`npm ci`, `pnpm install`) cost
+   nothing and start at once, a commit or push even when its hooks run checks; a chain that also runs a test or
+   build pays for that part as usual. Two tokens are
    kept for those small runs, so a quick check never waits behind a queue of whole suites. When
    the pool is empty the run waits; whole suites and builds go in arrival order, and small runs
-   cannot take the shared tokens a waiting one needs. A run gives up after 30 minutes, naming who
-   held the tokens.
+   cannot take the shared tokens a waiting one needs. A run never gives up: after 30 minutes it
+   says who holds the tokens and keeps its place. A wait whose session is gone (the shell that
+   started it, or the session above that shell, ended) leaves the queue on its own.
    A shell script run as `bash <file>` holds no tokens when every heavy step in it calls its tool by
    name (`npx`, `npm`, `vitest`, `pytest`, `uv`, `tsc`, `eslint` and the like): the script starts at
    once, and each of those calls queues on its own, small or big, and may go to a node, while its
@@ -124,11 +125,13 @@ runner-pool -- npx vitest run            one command, argv form
 runner-pool 'npm test && npm run lint'   one shell string
 runner-pool --status                     who holds the tokens, load, free memory
 runner-pool --status --json              the same as one JSON object for programs (a parallel runner reads tokens_free to decide how many units to start)
+runner-pool --health [--json]            tokens in use, big runs queued and the longest wait, last hour's waits, node use
 runner-pool --reap [--kill]              orphaned test workers older than 30 minutes
 ```
 
 Settings and tuning are in [`skills/runner-pool/SKILL.md`](./skills/runner-pool/SKILL.md).
-To skip the check for one command, put `RUNNER_POOL_BYPASS=1` in front of it.
+When changing the plugin itself, `RUNNER_POOL_BYPASS=1` in front of a command skips the check; the hook
+refuses it anywhere but inside a checkout of this repository.
 
 ## Limits
 
@@ -140,7 +143,7 @@ To skip the check for one command, put `RUNNER_POOL_BYPASS=1` in front of it.
 - The hook reads the command line, plus any shell script it runs (`bash <file>`, `sh -e <file>`,
   `./<file>` with a shell shebang): up to three levels deep, the first 256 KB of each. A sourced file
   (`source`, `.`) is not read, since those are mostly rc and env files.
-  `npm run lint` is caught because the script name says so, but a bare `eslint .` is not, a custom
+  `npm run test` is caught because the script name says so, but a custom
   script name such as `npm run ci` is not either, and neither is a Python or Node script that starts
   tests itself.
 - Commands passed through `xargs`, `watch` or `find -exec` are not caught.
