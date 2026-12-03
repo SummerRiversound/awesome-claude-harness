@@ -32,12 +32,25 @@ makes those commands share the cores instead.
    once, and each of those calls queues on its own, small or big, and may go to a node, while its
    edits, commits and echoes never wait. A script that starts a heavy step by path or through a
    variable (`.venv/bin/python -m pytest`), pushes, or runs another script waits as one big run.
+   A script the hook cannot read before it runs (one the same command writes first, or one named
+   through a variable such as `bash $S/check.sh`) is wrapped too and runs the same way, its calls
+   by name each queuing on their own.
    A `git push` whose pre-push hook calls its checks the same way starts at once too, and the
-   hook's checks queue on their own (and may go to a node).
+   hook's checks queue on their own (and may go to a node). So does a chain such as
+   `F="a.test.ts b.test.ts"; npx vitest run $F` or `cd <dir>; git add f; git commit -m x; git push`:
+   each tool called by name queues alone, sized and placed by its arguments as the shell expands
+   them, while the light steps around it run at once.
 3. The run gets as many worker processes as tokens: it sets the caps vitest, pytest-xdist,
    cargo, make and gradle read, adds `--maxWorkers` or `--workers` for jest and Playwright, and
    sets `RUNNER_POOL_WORKERS` for anything else.
 4. When the run ends, its whole process group is stopped, so no test workers are left behind.
+5. A plain `npm ci` (quiet flags, `--prefix`, output redirections) that succeeds leaves a stamp of
+   what it installed in `node_modules`: the lock, the dependency fields of `package.json` and the
+   Node.js build. The next `npm ci` with the same stamp is skipped at once. On macOS, a worktree with
+   no `node_modules` gets a copy-on-write clone of another worktree's matching tree in one call
+   (about a second, no extra disk), without the tools' caches, and its root install scripts
+   (`prepare` and the like) run there. `RUNNER_POOL_NPM_CI=always` installs every time, e.g. after
+   `npm install --no-save` changed `node_modules` without touching the lock.
    That includes anything started inside it with `&`. If the wrapper itself is killed, the
    command keeps its tokens until it exits, and so does anything it left running in the background.
 5. If memory is short (free memory under 15%, or macOS reports memory pressure) and other runs
