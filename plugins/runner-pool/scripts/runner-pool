@@ -123,6 +123,15 @@ NOT_FILTER = re.compile(r"\s(?:-c|--config|--ignore|--ignore-glob|--deselect|--e
 FILTER = re.compile(r"\s(?:-k|-t|-g|-run|--grep|--testNamePattern|--test-name-pattern)(?:[\s=]|$)|::|"
                     r"\s[^\s-]\S*\.(?:py|[cm]?[jt]sx?)\b")
 # Tests found from changed files: a file a lot of code imports pulls in much of the suite.
+# A command that only prints or searches text names a tool without running it (`echo vitest=$?`, `rg "Tests " log`),
+# unless it runs one inside a command substitution.
+SHOWS = re.compile(r"\A\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:echo|printf|rg|grep|egrep|fgrep|cat|head|tail|sed|awk|wc|sort|cut|tr|jq)\b")
+
+
+def runs_a_tool(seg):
+    return not SHOWS.match(seg) or "$(" in seg or "`" in seg
+
+
 RELATED = re.compile(r"\bvitest\s+(?:\S+\s+)*?related\b|--findRelatedTests\b")
 SINGLE = re.compile(r"\b(?:tsc|pyright|mypy)\b")
 WORKERS = re.compile(r"\s(?:-n|--numprocesses|--workers|-j|--jobs|--maxWorkers|--max-workers)[\s=](\d+)\b")
@@ -171,7 +180,7 @@ def need_of(label):
         git = GIT.search(x)
         if git and not (git.group(1) in ("commit", "push") and hook_runs(x, cwd)):
             dropped = True  # status, add, log...; a commit or push with no hook to run costs nothing
-        elif TOOL.search(x):
+        elif TOOL.search(x) and runs_a_tool(x):
             work.append(x)
     if not work:
         return 1 if dropped else BIG
@@ -432,7 +441,7 @@ def is_suite(label, need):
     if need <= 1:
         return False
     segs = [NOT_FILTER.sub(" ", re.sub(r"\d?>>?&?\s*\S+", "", x)) for x in re.split(r"&&|\|\||;|\||\n", label)]
-    return any(RUNNER.search(x) and not FILTER.search(x) and not RELATED.search(x) for x in segs)
+    return any(RUNNER.search(x) and not FILTER.search(x) and not RELATED.search(x) and runs_a_tool(x) for x in segs)
 
 
 def suite_path(i):
@@ -856,7 +865,7 @@ def remote_plan(argv, label):
             if found is not None:
                 return None  # two checks: one would run here without tokens
             found = i, m, "uv.lock" if ok["uv"] else "package-lock.json"
-        elif TOOL.search(step) or re.match(r"\s*cd\b", step):
+        elif (TOOL.search(step) and runs_a_tool(step)) or re.match(r"\s*cd\b", step):
             return None  # another heavy step, or a cd that moves the check
     if found is None:
         return None
