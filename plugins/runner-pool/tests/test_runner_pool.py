@@ -321,8 +321,9 @@ class SizeTest(unittest.TestCase):
             sub = os.path.join(d, "src")
             self.assertEqual(size("npm run type-check", sub), "small")  # three single-threaded tsc calls
             self.assertEqual(size("npm run type-check > /tmp/tc.log 2>&1", d), "small")
+            self.assertEqual(size("npm run own --silent", d), "small")  # one node process, no known tool in it
             for big in ("npm run lint", "npm test", "npm run build", "npm run type-check -- --watch", "npm run loop",
-                        "npm run missing", "npm run own"):
+                        "npm run missing"):
                 self.assertEqual(size(big, d), "big", big)
 
     def test_a_tool_named_in_printed_or_searched_text_does_not_count(self):
@@ -1059,7 +1060,8 @@ class RemoteTest(unittest.TestCase):
         held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(2)]  # one token left: it takes it and waits
         node = try_hold(os.path.join(tokens, "remote-node-0.lock"))
         threading.Timer(3, os.close, [node]).start()
-        p, out = self.run_here("npm run type-check > out.txt 2>&1", busy=False)
+        # the fixture's check is one node process, a 1-token run; this one must need more than is left
+        p, out = self.run_here("npm run type-check > out.txt 2>&1", busy=False, RUNNER_POOL_SIZE="big")
         for fd in held:
             os.close(fd)
         self.assertIn("running on node", p.stderr)
@@ -1101,7 +1103,7 @@ class RemoteTest(unittest.TestCase):
             f.write("node slots=1\n")
         env = dict(BASE, HOME=self.home, RUNNER_POOL_DIR=tokens, RUNNER_POOL_NODES=self.conf,
                    RUNNER_POOL_REMOTE_SSH=self.ssh, RUNNER_POOL_TOKENS="3", RUNNER_POOL_BIG="2", RUNNER_POOL_SMALL_LANE="0", RUNNER_POOL_MEM_MIN="0",
-                   RUNNER_POOL_WAIT_MAX="30")
+                   RUNNER_POOL_WAIT_MAX="30", RUNNER_POOL_SIZE="big")  # only a big run is listed as waiting
         p = subprocess.Popen([RUN, "npm run type-check > out.txt 2>&1"], cwd=self.repo, env=env,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
