@@ -57,7 +57,8 @@ makes those commands share the cores instead.
      the lock file changed, once per repository (its worktrees share it); the output streams back
      and the exit code is the check's. Ports this machine's Docker containers publish are forwarded
      to the same ports on the node, so a test that needs the local database reaches it there too.
-   - Where it goes: free tokens here first. While a check waits, it takes a slot on the node with
+   - Where it goes: a node first when the run log shows it quicker at that check than this machine,
+     which leaves the tokens here for what only runs here; otherwise free tokens here first. While a check waits, it takes a slot on the node with
      the largest share of its slots free once that node's usual time for it (from the run log) is
      under the wait so far plus this machine's usual time; a node three times slower at a 5-minute
      check takes it after 10 minutes of waiting here, a node as fast takes it at once, and one
