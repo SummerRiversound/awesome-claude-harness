@@ -67,7 +67,8 @@ makes those commands share the cores instead.
      pushes, e2e runs, and everything when no node is free.
 7. Every run appends one line to `~/.cache/runner-pool/runs.jsonl`: where it ran, seconds waited and
    run, exit code, and why it stayed here. `runner-pool --status --json` adds each node (host, slots,
-   its runs, down or not, load) and the log's path, for a dashboard.
+   its runs, down or not, load), the log's path, and for each running run the file its output is
+   redirected to (`log`), for a dashboard.
 
 Counting shares instead of measuring idle CPU is deliberate. Two sessions that both see six idle
 cores start at the same moment and overload the machine; counted shares cannot double-book.

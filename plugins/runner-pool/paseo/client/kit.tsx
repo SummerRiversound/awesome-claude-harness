@@ -109,6 +109,20 @@ export function etaText(x: Ctx, s: Span): string | null {
   return a === b || e.lo < 5 ? x.t(one, { d: b }) : x.t(range, { a, b })
 }
 
+/** A running run's progress: "691 / 1,481 files · 47%", "23%", or "~60% by usual time". */
+export function progressText(x: Ctx, s: Span): string | null {
+  const p = s.state === 'running' ? s.progress : null
+  if (!p) return null
+  const pct = Math.floor(p.pct * 100)
+  return p.basis === 'files' ? x.t('progress.files', { done: p.done?.toLocaleString(), total: p.total?.toLocaleString(), pct }) : x.t(`progress.${p.basis}`, { pct })
+}
+
+/** A 3 px bar along the bottom of a running slot: solid for progress read from the run's output, faint for a time guess. */
+export const ProgressStrip = ({ s, ink }: { s: Span; ink: string }) => (s.state === 'running' && s.progress ? (
+  <View pointerEvents="none" style={{ position: 'absolute', left: 0, bottom: 0, height: 3, width: `${Math.max(0, Math.min(1, s.progress.pct)) * 100}%`,
+    backgroundColor: ink, opacity: s.progress.basis === 'time' ? 0.4 : 0.9 }} />
+) : null)
+
 export function RunTip({ x, s }: { x: Ctx; s: Span }) {
   const waited = (s.start - s.queued) / 1000
   const ran = (s.end - s.start) / 1000
@@ -132,6 +146,12 @@ export function RunTip({ x, s }: { x: Ctx; s: Span }) {
           <Icon name="Timer" size={12} color={s.eta?.over ? x.c.statusWarning : x.c.foreground} />
           <Text style={{ color: s.eta?.over ? x.c.statusWarning : x.c.foreground, fontSize: 12, ...NUM }}>{etaText(x, s)}</Text>
           <Text style={{ color: x.c.foregroundMuted, fontSize: 11 }}>{x.t(`eta.basis.${s.eta?.basis ?? 'none'}`, { n: s.eta?.n ?? 0 })}</Text>
+        </View>
+      ) : null}
+      {progressText(x, s) ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Icon name="Gauge" size={12} color={x.c.foreground} />
+          <Text style={{ color: x.c.foreground, fontSize: 12, ...NUM }}>{progressText(x, s)}</Text>
         </View>
       ) : null}
       <Text numberOfLines={3} style={{ color: x.c.foregroundMuted, fontSize: 11, fontFamily: 'Menlo' }}>{shortCmd(s.cmd)}</Text>

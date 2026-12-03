@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { hourSummary, type LoggedRun, parseRuns, type StatusView } from '../shared/status'
 import { withEta } from '../shared/eta'
 import { toSpans } from '../shared/view'
+import { withProgress } from './progress'
 
 const CACHE = join(homedir(), '.claude', 'plugins', 'cache', 'awesome-claude-harness', 'runner-pool')
 
@@ -57,7 +58,8 @@ export async function loadStatus(): Promise<StatusView> {
   if (!bin) return empty('runner-pool is not installed')
   try {
     const s = await statusJson(bin)
-    return toView(s, parseRuns(tail(s.runs_log ?? join(homedir(), '.cache', 'runner-pool', 'runs.jsonl'))), Date.now())
+    const view = toView(s, parseRuns(tail(s.runs_log ?? join(homedir(), '.cache', 'runner-pool', 'runs.jsonl'))), Date.now())
+    return { ...view, spans: await withProgress(view.spans, view.now) }
   } catch (e) {
     return empty(`runner-pool --status failed: ${(e as Error).message.slice(0, 200)}`)
   }

@@ -1,0 +1,11 @@
+npm warn Unknown project config "min-release-age". This will stop working in the next major version of npm.
+
+ RUN  v4.1.12 /work/web
+
+········
+
+ Test Files  3 passed (3)
+      Tests  8 passed (8)
+   Start at  10:56:22
+   Duration  947ms (transform 531ms, setup 263ms, import 634ms, tests 7ms, environment 573ms)
+

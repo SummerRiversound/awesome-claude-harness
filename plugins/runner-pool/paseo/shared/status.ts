@@ -14,6 +14,12 @@ export const eta = z.object({
   lo: z.number(), hi: z.number(), over: z.boolean(), basis: z.enum(['cmd', 'project', 'kind']).nullable(), n: z.number(),
 })
 
+/** How far a running run is: from its output (`pytest`: its last percentage; `files`: vitest's finished test files
+ * of `total`), else its time so far against its usual time (`time`). `pct` is 0..1. */
+export const progress = z.object({
+  done: z.number().nullable(), total: z.number().nullable(), pct: z.number(), basis: z.enum(['pytest', 'files', 'time']),
+})
+
 /** One run on the timeline, in epoch ms: queued, then started, then ended (now while it runs or waits). */
 export const span = z.object({
   queued: z.number(), start: z.number(), end: z.number(), kind,
@@ -25,6 +31,9 @@ export const span = z.object({
   /** A waiting run that may also take a free node slot. */
   node: z.boolean().optional(),
   eta: eta.nullable().optional(),
+  /** The file a running run's output goes to, when its command redirects it. */
+  log: z.string().nullable().optional(),
+  progress: progress.nullable().optional(),
 })
 
 export const statusView = z.object({
@@ -43,6 +52,7 @@ export type LoggedRun = z.infer<typeof logged>
 export type Kind = z.infer<typeof kind>
 export type Span = z.infer<typeof span>
 export type Eta = z.infer<typeof eta>
+export type Progress = z.infer<typeof progress>
 export type NodeState = StatusView['nodes'][number]
 
 export const statusRpc = defineRpc({ name: 'status.read', input: z.object({}), output: statusView })

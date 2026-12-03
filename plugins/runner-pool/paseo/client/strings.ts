@@ -28,6 +28,7 @@ const en = {
     leftRange: '{{a}}–{{b}} left', over: 'longer than usual', soon: 'ending soon',
     basis: { cmd: 'From {{n}} runs of this command', project: 'From {{n}} runs of this kind in this project', kind: 'From {{n}} runs of this kind', none: 'No run of this kind yet: a minute assumed' },
   },
+  progress: { files: '{{done}} / {{total}} files · {{pct}}%', pytest: '{{pct}}%', time: '~{{pct}}% by usual time' },
   timeline: { title: 'Last 15 minutes', ago15: '−15', ago10: '−10', ago5: '−5', now: 'now', waited: 'Waited', failed: 'Failed', empty: 'No runs' },
   kind: { check: 'Type check', test: 'Tests', lint: 'Lint', git: 'Commit · push', other: 'Other' },
   tip: {
@@ -232,6 +233,7 @@ const ko: typeof en = {
     leftRange: '{{a}}~{{b}} 남음', over: '평소보다 오래 걸리는 중', soon: '곧 끝남',
     basis: { cmd: '같은 명령 {{n}}번 기준', project: '이 프로젝트의 같은 종류 {{n}}번 기준', kind: '같은 종류 {{n}}번 기준', none: '같은 종류 기록이 없어 1분으로 가정' },
   },
+  progress: { files: '파일 {{done}} / {{total}}개 · {{pct}}%', pytest: '{{pct}}%', time: '평소 시간 기준 약 {{pct}}%' },
   timeline: { title: '최근 15분', ago15: '15분 전', ago10: '10분', ago5: '5분', now: '지금', waited: '대기', failed: '실패', empty: '실행 없음' },
   kind: { check: '타입 검사', test: '테스트', lint: '린트', git: '커밋·푸시', other: '기타' },
   tip: {
