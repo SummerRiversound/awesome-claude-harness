@@ -60,12 +60,12 @@ export const menuProps = (onMenu?: (at: Point) => void) => (onMenu ? {
  * menu. Given `onPress`, a press acts instead and a long press shows the bubble.
  */
 export function Tip({ x, content, align = 'left', below, style, onMenu, onPress, children }: {
-  x: Ctx; content: ReactNode; align?: 'left' | 'right'; below?: boolean; style?: object; onMenu?: (at: Point) => void; onPress?: () => void; children?: ReactNode
+  x: Ctx; content: ReactNode; align?: 'left' | 'right'; below?: boolean; style?: object; onMenu?: (at: Point) => void; onPress?: (at: Point) => void; children?: ReactNode
 }) {
   const [open, setOpen] = useState(false)
   return (
     <Pressable onHoverIn={() => setOpen(true)} onHoverOut={() => setOpen(false)}
-      onPress={onPress ?? (() => setOpen(o => !o))} onLongPress={onPress ? () => setOpen(o => !o) : undefined}
+      onPress={onPress ? e => onPress(pointOf(e)) : () => setOpen(o => !o)} onLongPress={onPress ? () => setOpen(o => !o) : undefined}
       {...menuProps(onMenu && (at => { setOpen(false); onMenu(at) }))}
       style={[style, open ? { zIndex: 50 } : null]}>
       {children}
@@ -324,5 +324,34 @@ export function ContextMenu({ x, at, title, items, onClose }: { x: Ctx; at: Poin
         </ScrollView>
       </View>
     </Modal>
+  )
+}
+
+/** This Mac and each node by its ssh host, as the tabs that read one machine at a time pick it. */
+export function MachinePicker({ x, value, nodes, onChange }: { x: Ctx; value: string; nodes: string[]; onChange: (m: string) => void }) {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, maxWidth: '100%' }}>
+      <Segmented x={x} value={value} onChange={onChange}
+        options={[{ value: 'mac', label: x.t('procs.mac'), icon: 'Monitor' }, ...nodes.map(h => ({ value: h, label: h, icon: 'Server' }))]} />
+    </ScrollView>
+  )
+}
+
+/** Pause/resume for a tab's polling; the live dot hides while paused or held (a menu open). */
+export function LiveToggle({ x, paused, held, onToggle, label }: { x: Ctx; paused: boolean; held?: boolean; onToggle: () => void; label?: string }) {
+  return (
+    <>
+      <Pressable accessibilityRole="button" onPress={onToggle}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, borderWidth: 1, borderColor: x.c.border }}>
+        <Icon name={paused ? 'Play' : 'Pause'} size={13} color={x.c.foregroundMuted} />
+        <Text style={{ color: x.c.foregroundMuted, fontSize: 12 }}>{x.t(paused ? 'live.resume' : 'live.pause')}</Text>
+      </Pressable>
+      {!paused && !held ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: x.c.statusSuccess }} />
+          <Text style={{ color: x.c.foregroundMuted, fontSize: 12 }}>{label ?? x.t('live.on')}</Text>
+        </View>
+      ) : null}
+    </>
   )
 }

@@ -1,0 +1,3 @@
+{"Containers":"0","CreatedAt":"2026-12-03 10:26:32 +0900 KST","CreatedSince":"29 seconds ago","Digest":"\u003cnone\u003e","ID":"6dae12f58a69","Repository":"\u003cnone\u003e","SharedSize":"N/A","Size":"4.45MB","Tag":"\u003cnone\u003e","UniqueSize":"N/A"}
+{"Containers":"0","CreatedAt":"2026-08-31 15:18:54 +0900 KST","CreatedSince":"3 months ago","Digest":"\u003cnone\u003e","ID":"584a299c0d18","Repository":"\u003cnone\u003e","SharedSize":"N/A","Size":"598MB","Tag":"\u003cnone\u003e","UniqueSize":"N/A"}
+{"Containers":"0","CreatedAt":"2026-08-31 15:18:19 +0900 KST","CreatedSince":"3 months ago","Digest":"\u003cnone\u003e","ID":"de55ce89972a","Repository":"\u003cnone\u003e","SharedSize":"N/A","Size":"598MB","Tag":"\u003cnone\u003e","UniqueSize":"N/A"}

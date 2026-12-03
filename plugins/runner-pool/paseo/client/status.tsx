@@ -18,6 +18,7 @@ function useStatus() {
 
 export function StatusScreen({ theme, layout }: PluginScreenProps) {
   const [tab, setTab] = useState('overview')
+  const [tabArg, setTabArg] = useState<string>()
   const [range, setRange] = useState<Range>('15m')
   const [paused, setPaused] = useState(false)
   // Kept here so the open node card survives refreshes and tab switches; undefined until someone picks one.
@@ -40,11 +41,11 @@ export function StatusScreen({ theme, layout }: PluginScreenProps) {
     <ScrollView style={{ flex: 1, backgroundColor: c.surface0 }} contentContainerStyle={{ padding: layout.compact ? 12 : 28, gap: 20 }}>
       {TABS.length ? (
         <View style={{ maxWidth: 1180, width: '100%', alignSelf: 'center', flexDirection: 'row' }}>
-          <Segmented x={{ c, t, dark: luminance(c.surface0) < 0.2, now: Date.now() }} value={tab} onChange={setTab}
+          <Segmented x={{ c, t, dark: luminance(c.surface0) < 0.2, now: Date.now() }} value={tab} onChange={v => { setTabArg(undefined); setTab(v) }}
             options={[{ value: 'overview', label: t('tab.overview'), icon: 'LayoutDashboard' }, ...TABS.map(x => ({ value: x.id, label: t(x.label), icon: x.icon }))]} />
         </View>
       ) : null}
-      {tab !== 'overview' ? (() => { const Tab = TABS.find(x => x.id === tab)!.View; return <Tab c={c} t={t} compact={layout.compact} /> })()
+      {tab !== 'overview' ? (() => { const Tab = TABS.find(x => x.id === tab)!.View; return <Tab c={c} t={t} compact={layout.compact} arg={tabArg} go={(id, a) => { setTabArg(a); setTab(id) }} /> })()
         : q.data ? <Dashboard c={c} t={t} s={q.data} metrics={metrics.data} range={range} onRange={setRange}
           paused={paused} onPause={() => setPaused(p => !p)} compact={layout.compact} act={act} say={msg => toast.show(msg)}
           openNode={openNode} onOpenNode={setOpenNode} />

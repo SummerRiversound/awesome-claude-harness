@@ -404,13 +404,13 @@ async function agentDirectory(paseo: Paseo | null, notes: string[]) {
 }
 
 /** The host to ssh to for a machine the client names: only a node in the node file, never a host the client makes up. */
-function hostOf(machine: MachineId): string {
+export function hostOf(machine: MachineId): string {
   if (!nodeHosts().includes(machine)) throw new Error(`${machine} is not a configured node`)
   return machine
 }
 
 /** Everything the list, explain, signal and reap need, read fresh: the machine, the runs on it, and who owns what. */
-async function survey(machine: MachineId, paseo: Paseo | null, notes: string[] = []) {
+export async function survey(machine: MachineId, paseo: Paseo | null, notes: string[] = []) {
   const onNode = machine !== 'mac'
   const locks = readLocks()
   const [snap, mac, agents] = await Promise.all([
@@ -436,7 +436,7 @@ async function survey(machine: MachineId, paseo: Paseo | null, notes: string[] =
     uid: snap.uid, linux: onNode, selfPid: onNode ? null : process.pid,
     inherited: process.env.PASEO_AGENT_ID ?? null, roots, agents,
   })
-  return { snap, c }
+  return { snap, c, macTable }
 }
 
 /* ------------------------------------------------------------------ handlers */

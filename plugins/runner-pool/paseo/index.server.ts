@@ -7,6 +7,10 @@ import { cancelRpc, runsRpc, stopRpc } from './shared/runs'
 import { explainProc, listProcs, reapProcs, signalProc } from './server/processes'
 import { procExplainRpc, procListRpc, procReapRpc, procSignalRpc } from './shared/processes'
 import { statusRpc } from './shared/status'
+import { containerLogs, controlContainer, prune, readDocker, removeImage, startEngine } from './server/docker'
+import { listPorts } from './server/ports'
+import { dockerControlRpc, dockerEngineRpc, dockerImageRemoveRpc, dockerLogsRpc, dockerPruneRpc, dockerReadRpc } from './shared/docker'
+import { portListRpc } from './shared/ports'
 
 export default function contribute(server: PluginServerContext) {
   const sampler = startSampler()
@@ -19,5 +23,12 @@ export default function contribute(server: PluginServerContext) {
   server.handle(procSignalRpc, signalProc)
   server.handle(procReapRpc, reapProcs)
   server.handle(procExplainRpc, explainProc)
+  server.handle(portListRpc, listPorts)
+  server.handle(dockerReadRpc, readDocker)
+  server.handle(dockerLogsRpc, containerLogs)
+  server.handle(dockerControlRpc, controlContainer)
+  server.handle(dockerImageRemoveRpc, removeImage)
+  server.handle(dockerPruneRpc, prune)
+  server.handle(dockerEngineRpc, startEngine)
   return () => sampler.stop()
 }
