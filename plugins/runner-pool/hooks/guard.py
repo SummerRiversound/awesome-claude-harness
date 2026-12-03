@@ -1,4 +1,5 @@
-"""PreToolUse(Bash, Monitor): tests, type checks, builds and hook-running commits must go through runner-pool.
+"""PreToolUse(Bash, Monitor): tests, type checks and builds go through runner-pool; git, linters and one test file
+run at once, and RUNNER_POOL_BYPASS=1 is refused outside a checkout of this plugin.
 
 Splits the command into segments the way the shell does (quotes, # comments and heredoc bodies
 are not commands), strips env assignments, wrappers such as timeout or nice and shell keywords,
@@ -61,7 +62,8 @@ WRAP = rf"(?:{NPX}|{UV}|uvx|poetry run|python3? -m|coverage run(?: -m)?|c8|nyc)"
 # Workspace options that may sit between the package manager and the script name.
 PM_OPTS = (r"(?:(?:--filter|-F|-w|--workspace|--prefix|-C|--dir)[ =]\S+ |"
            r"(?:-r|--recursive|--parallel|--if-present|-ws|--workspaces|-s|--silent|-q|--quiet) )*")
-SCRIPTS = r"(?:test|type-?check|tsc|build|lint|e2e|check|verify|validate)(?::\S+)?(?:\s|$)"
+# Not lint: a linter is one process, so `npm run lint` runs at once like `eslint` itself.
+SCRIPTS = r"(?:test|type-?check|tsc|build|e2e|check|verify|validate)(?::\S+)?(?:\s|$)"
 HEAVY = [re.compile(r"\A" + p) for p in (
     rf"(?:{WRAP} )*(?:vitest|jest)\b",
     rf"(?:npm|pnpm|bun) {PM_OPTS}(?:(?:run|run-script) {PM_OPTS})?(?:t(?:\s|$)|{SCRIPTS})",
@@ -101,6 +103,7 @@ ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 # Words a shell runs itself: `runner-pool -- <word>` would look for a program by that name.
 BUILTINS = {"cd", "export", "source", ".", "exec", "command", "time", "eval", "set", "ulimit", "umask", "builtin"}
 MAX_TIMEOUT = 7200000  # Claude Code's Bash maximum; a lower BASH_MAX_TIMEOUT_MS caps it, it is not rejected
+BYPASS_OUTSIDE = []  # steps check() saw setting RUNNER_POOL_BYPASS=1 outside a checkout of this plugin
 
 
 def runner_pool_path():
@@ -181,66 +184,33 @@ def strip_prefix(w):
     return w, bypass
 
 
-def git_paths(root, name):
-    """(repo top, common git dir, path git runs the hook from), or None when not a repo or git fails."""
-    import subprocess
-    try:
-        out = subprocess.run(["git", "-C", root, "rev-parse", "--path-format=absolute", "--show-toplevel",
-                              "--git-common-dir", "--git-path", f"hooks/{name}"],
-                             capture_output=True, text=True, timeout=3)
-    except Exception:
-        return None
-    lines = out.stdout.split("\n")
-    return tuple(lines[:3]) if out.returncode == 0 and len(lines) >= 3 else None
+def plugin_checkout(cwd):
+    """Whether cwd is inside a checkout of the repository that ships this plugin, where RUNNER_POOL_BYPASS is for
+    testing the queue itself."""
+    d = os.path.realpath(cwd)
+    while True:
+        if os.path.isfile(os.path.join(d, "plugins", "runner-pool", "hooks", "guard.py")):
+            return True
+        if os.path.dirname(d) == d:
+            return False
+        d = os.path.dirname(d)
 
 
-def hooks_path_scope(root):
-    """Where core.hooksPath is set (local, global, ...), or None. A global dispatcher can sit inside
-    the repo that ships it; it is still a dispatcher, not that repo's own hook."""
-    import subprocess
-    try:
-        out = subprocess.run(["git", "-C", root, "config", "--show-scope", "--get", "core.hooksPath"],
-                             capture_output=True, text=True, timeout=3)
-    except Exception:
-        return None
-    return out.stdout.split("\t", 1)[0] if out.returncode == 0 else None
+# One test file run on its own (`vitest run a.test.ts`, `pytest tests/test_a.py::test_b`): one worker, short.
+ONE_TEST = re.compile(rf"\A(?:{WRAP} )*(?:vitest(?: run)?|jest|pytest|mocha)((?: \S+)*)\Z")
+TEST_PATH = re.compile(r"[^*?{}$`]+\.(?:py|[cm]?[jt]sx?)(?:::\S+)?")
+VALUE_FLAGS = {"-k", "-t", "-g", "-m", "--testNamePattern", "--grep", "--reporter", "-c", "--config", "--project"}
 
 
-def executable(p):
-    return os.path.isfile(p) and os.access(p, os.X_OK)
-
-
-def hook_installed(root, name):
-    """Whether the repo's own hook runs. A global hooks dispatcher outside the repo does not count by
-    itself, but the repo's .git/hooks still does, since such dispatchers usually call it."""
-    paths = git_paths(root, name)
-    if not paths:
-        return False  # cannot tell: let the call through rather than block on a guard error
-    top, common, runs = paths
-    if runs.startswith(top + os.sep) and hooks_path_scope(root) not in ("global", "system"):
-        if f"{os.sep}.husky{os.sep}_{os.sep}" in runs:  # husky 9 stubs exist for every hook
-            return os.path.isfile(os.path.join(top, ".husky", name))
-        return executable(runs)
-    return executable(runs) if runs.startswith(common + os.sep) else executable(os.path.join(common, "hooks", name))
-
-
-def git_heavy(w, cwd):
-    i = 1
-    while i < len(w) and w[i].startswith("-"):
-        if w[i] in ("-C", "-c") and i + 1 < len(w):
-            if w[i] == "-C":
-                cwd = os.path.join(cwd, os.path.expanduser(w[i + 1]))
-            elif re.match(r"core\.hooksPath=/dev/null$", w[i + 1]):
-                return False
-            i += 1
-        i += 1
-    # A push is never heavy, whatever its pre-push hook runs: it is short and blocks the work after it.
-    if i >= len(w) or w[i] != "commit":
+def one_test_file(line):
+    m = ONE_TEST.match(line)
+    if not m:
         return False
-    rest = w[i + 1:]
-    if "--no-verify" in rest or any(re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", a) for a in rest):
-        return False
-    return hook_installed(cwd, "pre-commit")
+    words, pos = m.group(1).split(), []
+    for i, a in enumerate(words):
+        if not a.startswith("-") and not (i and words[i - 1] in VALUE_FLAGS):
+            pos.append(a)
+    return len(pos) == 1 and bool(TEST_PATH.fullmatch(pos[0]))
 
 
 def wrapped(seg):
@@ -299,6 +269,8 @@ def check(cmd, cwd, depth=0):
     inner = []
     for seg in segments(strip_heredocs(cmd)):
         w, bypass = strip_prefix(words_of(seg))
+        if bypass and not plugin_checkout(cwd):
+            BYPASS_OUTSIDE.append(seg)
         if not w:
             continue
         head = os.path.basename(w[0])
@@ -334,12 +306,12 @@ def check(cmd, cwd, depth=0):
         elif unread_script(w, cwd):
             return seg, inner  # runner-pool runs it step by step, so a light one does not wait
         if head == "git":
-            if git_heavy(w, cwd):
-                return seg, inner
-            continue
+            continue  # a commit's or push's hooks are short and block the work after them: they never queue
         if is_light(w):
             continue
         line = " ".join([head] + w[1:])
+        if one_test_file(line):
+            continue
         if any(p.search(line) for p in HEAVY):
             return seg, inner
     return None, inner
@@ -380,12 +352,13 @@ def deny(seg):
     run = shlex.quote(runner_pool_path())
     reason = (
         f"Heavy command ({seg[:80]}). Every Claude session on this computer shares one pool of CPU tokens, "
-        "so runs do not starve each other. Rerun it through the wrapper, keeping `cd` outside: "
-        f"`cd <dir> && {run} -- <command and args>`, or one quoted shell string: `{run} '<cmd> && <cmd>'`. "
+        "so runs do not starve each other. Run the heavy step through the wrapper, exactly: "
+        f"`{run} {shlex.quote(seg)}` (keep `cd` outside it; for a background run use run_in_background "
+        "instead of `&`). "
         f"A script file that runs them goes through it whole: `{run} bash <file> <args>`. "
         "A whole suite or build takes 3 tokens and 3 workers; a run narrowed to files or a "
-        "name filter (-t, -k, a test file path, file::test), a commit, or a linter on named files takes 1, "
-        "so narrow it when that is all you need. "
+        "name filter (-t, -k, a test file path, file::test) takes 1, and one test file, a commit, a push, "
+        "a linter and npm ci do not queue, so narrow it when that is all you need. "
         "It may wait for tokens before it starts, so give the Bash call timeout 7200000; for a whole suite or "
         "build, also set run_in_background and keep working until it reports back. "
         "Never wrap dev servers or watch mode, which never finish and would hold tokens; anything the wrapped "
@@ -438,6 +411,12 @@ def main():
     if not cmd or not isinstance(cmd, str):
         return
     seg, inner = check(cmd, data.get("cwd") or os.getcwd())
+    if BYPASS_OUTSIDE:
+        return decision("deny", (
+            f"RUNNER_POOL_BYPASS is only for testing the runner-pool plugin inside its own checkout "
+            f"({BYPASS_OUTSIDE[0][:80]}). Bypassing the pool in other work let several sessions run whole suites "
+            "at once and nearly froze this computer. Drop RUNNER_POOL_BYPASS=1 and run the command as it is: "
+            "the hook routes it through the pool, and one test file, a commit, a push, a linter or npm ci runs at once."))
     if seg:
         new = rewrite(cmd)
         wrap(data, cmd, new) if new else deny(seg)

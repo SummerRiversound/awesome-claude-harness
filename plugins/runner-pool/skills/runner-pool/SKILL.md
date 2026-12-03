@@ -14,10 +14,11 @@ a call only when wrapping would change what runs (a trailing `&`, or a command t
 
 The computer has one pool of tokens, cores minus one by default. A whole suite, build or e2e run
 takes 3 tokens and gets 3 worker processes; a run narrowed to test files or a name
-filter (`vitest related` when its imports reach at most 20 test files; not `jest --findRelatedTests`), a commit (its hooks lint staged files) and prettier, eslint, ruff or markdownlint on named
-files (or on `$(cat list)` / `$(git diff --name-only ...)`) take 1 token and 1 worker; other git
-commands, a commit with no hook to run, and any `git push` (even one whose pre-push hook runs tests: a push is
-short and blocks the work after it) take none; an explicit `-n N` or `--workers N` takes N tokens (up to the
+filter (`vitest related` when its imports reach at most 20 test files; not `jest --findRelatedTests`), prettier, eslint, ruff or markdownlint on named
+files (or on `$(cat list)` / `$(git diff --name-only ...)`), and a command whose tools it cannot name take 1 token
+and 1 worker; git commands (a commit or push too, whatever its hooks run: they are short and block the work after
+them) and package installs (`npm ci`) take none and start at once. The hook leaves git, linters, `npm run lint`
+and a run of one test file unwrapped; an explicit `-n N` or `--workers N` takes N tokens (up to the
 tokens outside the lane). Playwright always counts as big. `runner-pool --size <command>` prints which
 size a command gets. Two tokens (the small-run lane) are kept for 1-token runs, so a small run
 starts at once while a lane token is free, even with big runs queued. Big runs wait in arrival
@@ -40,12 +41,14 @@ stopped too, including a server you started inside it with `&`.
 
 ## When a run waits
 
-1. Run `runner-pool --status` to see who holds the tokens and since when.
+1. Run `runner-pool --health` for the numbers (tokens in use, big runs queued and the longest wait, last
+   hour's waits, node use) and `runner-pool --status` to see who holds the tokens and since when.
+   A run never gives up: past the wait limit it says so and keeps its place.
    Use `runner-pool --status --json` when a program reads the result, e.g. a parallel runner checking `tokens_free`.
 2. If you only need part of the suite, narrow it (a file path, `-t name`, `-k name`, `file::test`):
    it then takes 1 token and usually starts at once.
-3. Otherwise wait. Do not split the suite into pieces to dodge the queue, and do not set
-   `RUNNER_POOL_BYPASS=1` unless the user asks.
+3. Otherwise wait. Do not split the suite into pieces to dodge the queue. `RUNNER_POOL_BYPASS=1`
+   is only for testing this plugin; the hook refuses it outside a checkout of its repository.
 4. `runner-pool --reap` lists test workers whose parent died more than 30 minutes ago;
    `--reap --kill` stops them. Ask before killing.
 
@@ -57,6 +60,9 @@ with `runner-pool --add-node <ssh host>`; repeat for each machine. It reports wh
 machine. A check then goes to a node when it would wait here and the node has a free slot; `kinds=` on the node's line limits which checks it takes.
 Attach as many slots as the machine runs well at once: a third of its cores is the default, fewer for a slow one.
 `runner-pool --status` shows each node's slots; `--remove-node <ssh host>` takes one off.
+
+After changing a setting or a node, run `runner-pool --health` once the next runs have gone through and
+report its numbers with the change, so the effect is measured, not assumed.
 
 ## Settings (environment variables, in `settings.json` under `env`)
 
@@ -72,7 +78,7 @@ That file is read on every run and every hook call, so a change there reaches se
 | `RUNNER_POOL_MEM_MIN` | 15 | A new run waits while free memory is under this percent, or macOS reports memory pressure, and someone else is running; 0 turns both off |
 | `RUNNER_POOL_SUITES` | 1 | Whole test suites (a test runner no file, filter or `related` narrows) running at once on this machine |
 | `RUNNER_POOL_SUITE_MEM` | 0 (off) | GiB one whole suite reaches here. A further suite starts only while free memory covers it plus what the running suites have yet to grow into |
-| `RUNNER_POOL_WAIT_MAX` | 1800 | Seconds a run waits in total (service lock and tokens) before giving up with exit code 75 |
+| `RUNNER_POOL_WAIT_MAX` | 1800 | Seconds a run waits in total (service lock and tokens) before it says who holds them; it keeps waiting in its place |
 | `RUNNER_POOL_SERVICE_PATTERN` | unset | Regex for commands that use one shared service stack (fixed container names or ports); they run one at a time |
 | `RUNNER_POOL_INNER_HOOK` | unset | Path of another Bash hook that should also check each command inside `runner-pool`; its deny or ask is passed on, its allow is not |
 | `RUNNER_POOL_SIZE` | guessed | `small` or `big` for one run, when the guess is wrong |

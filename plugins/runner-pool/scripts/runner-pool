@@ -5,6 +5,7 @@
   runner-pool 'npm test && npm run lint' one shell string, run with bash -c
   runner-pool --status                   tokens, who holds them, who waits, load, free memory
   runner-pool --status --json            the same as one JSON object
+  runner-pool --health [--json]          tokens in use, queue length and longest wait, last hour's waits, node use
   runner-pool --reap [--kill]            your orphaned test/build processes (parent gone, >30 min)
   runner-pool --size <command>           print the size runner-pool would give the command (none, small, big)
   runner-pool --add-node <ssh host> [slots=N] [workers=N] [checks=npm,uv] [kinds=check,lint]   check a machine and send checks to it too
@@ -14,11 +15,11 @@ Every session on this computer draws from one pool of RUNNER_POOL_TOKENS tokens 
 A whole suite, build or e2e run takes RUNNER_POOL_BIG tokens
 (default 3); a run narrowed to test files or a name filter (-t, -k, -g, a test file path, file::test, `vitest
 related` whose imports reach at most 20 test files; not `jest --findRelatedTests`), a
-lone tsc/pyright/mypy, a commit (its hooks lint staged files) and prettier, eslint, ruff or
-markdownlint on named files (or on `$(cat list)` / `$(git diff --name-only ...)`) take 1. Other git
-commands, and a commit with no hook to run, cost nothing. A git push costs nothing and never waits, even when its
-pre-push hook runs checks: it is short and blocks the work after it, so a push with only other git commands runs at
-once. An explicit worker count (-n 4, --workers 4, -j 4) takes that many.
+lone tsc/pyright/mypy and prettier, eslint, ruff or markdownlint on named files (or on `$(cat list)` /
+`$(git diff --name-only ...)`) take 1. Git commands (a commit or push too, whatever its hooks run: they are short
+and block the work after them) and package installs (npm ci) cost nothing and run at once. A command whose tools
+runner-pool cannot name (one node script) takes 1; a shell script (bash f) is sized by what it runs.
+An explicit worker count (-n 4, --workers 4, -j 4) takes that many.
 Playwright always counts as big. RUNNER_POOL_SIZE=small|big overrides the guess.
 
 The run gets as many worker processes as tokens through RUNNER_POOL_WORKERS and the caps vitest,
@@ -36,7 +37,8 @@ a vitest, jest, pytest, mocha, go test or npm test call no file, -k/-t filter or
 RUNNER_POOL_SUITES of them (default 1) run here: a suite grows after it starts, so the memory check
 at its start cannot tell. With RUNNER_POOL_SUITE_MEM (GiB a suite reaches) a further suite also waits until free
 memory covers it plus what the running suites have yet to grow into. Other big runs go ahead of a suite waiting for that. A run that
-waits RUNNER_POOL_WAIT_MAX seconds (default 1800) gives up with exit 75.
+has waited RUNNER_POOL_WAIT_MAX seconds (default 1800) says who holds the tokens and keeps waiting in its place; a wait
+whose caller is gone (the shell that started it, or the session above that shell) leaves the queue with exit 129.
 
 Nodes, other machines reached by ssh, take whole checks that only read the tree (npm run type-check / lint / test, vitest run
 or related, tsc, eslint, uv run pytest / pyright, optionally after timeout N, nice or VAR=value; not with --fix, -u, --write,
@@ -141,6 +143,7 @@ TOOL = re.compile(r"\b(?:vitest|jest|pytest|playwright|mocha|pyright|tsc|mypy|ca
                   r"npm|pnpm|yarn|bun|git|pre-commit|vite|eslint|go|turbo|nx|tox|nox|unittest|dotnet|deno|"
                   r"prettier|ruff|markdownlint(?:-cli2?)?)\b")
 COMMIT = re.compile(r"\bgit(?:\s+-[Cc]\s+\S+|\s+-\S+)*\s+commit\b")
+INSTALL = re.compile(r"\A\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:npm|pnpm|yarn|bun)\s+(?:ci|install|i)(?=\s|$)")
 GIT = re.compile(r"\A\s*(?:[A-Za-z_]\w*=\S*\s+)*git(?:\s+-[Cc]\s+\S+|\s+-\S+)*\s+(\S+)")
 # A file list a linter reads from a file or from the changed files: named files, not the whole tree.
 CHANGED = re.compile(r"\$\((?:cat\s|git\s+diff\b[^()]*?--name-only)[^()]*\)|`(?:cat\s|git\s+diff\b[^`]*?--name-only)[^`]*`")
@@ -341,34 +344,32 @@ def need_of(label):
     explicit = [int(n) for x in segs for m in [TAKES_WORKERS.search(x)] if m for n in WORKERS.findall(x[m.end():])]
     if explicit:
         return max(1, min(SHARED, max(explicit)))
-    cwd, work, dropped, push = os.getcwd(), [], False, False
+    cwd, work, free = os.getcwd(), [], False
     for x in segs:
         w = x.split()
         if w[:1] == ["cd"] and len(w) > 1:
             cwd = os.path.join(cwd, os.path.expanduser(w[1].strip("'\"")))
-        git = GIT.search(x)
-        if git and not (git.group(1) == "commit" and hook_runs(x, cwd)):
-            dropped = True  # status, add, log, push...; a commit with no hook to run costs nothing
-            push |= git.group(1) == "push"
-        elif TOOL.search(x) and runs_a_tool(x):
+        if GIT.search(x) or INSTALL.search(x):
+            free = True  # git (a commit's or push's hooks too) and package installs never queue
+        elif (TOOL.search(x) and runs_a_tool(x)) or shell_script(x, cwd) is not None:
             work.append(x)
     if not work:
-        return 0 if push else 1 if dropped else BIG  # a push with only light git commands does not queue
+        return 0 if free else 1  # a command runner-pool cannot read (one node script, say) is one process
     segs = work
 
     def small(seg, depth=0):
         named = NPM_SCRIPT.match(seg)
         body = script_body(named.group(1), cwd) if named and depth < 3 else None
+        body = shell_script(seg, cwd) if body is None and depth < 3 else body
         if body is not None:  # judge what the script runs: `npm run type-check` may be three plain tsc calls
             parts = [NOT_FILTER.sub(" ", re.sub(r"\d?>>?&?\s*\S+", "", x)) for x in pieces(body)]
-            tools = [x for x in parts if (TOOL.search(x) and runs_a_tool(x)) or NPM_SCRIPT.match(x)]
+            tools = [x for x in parts if (TOOL.search(x) and runs_a_tool(x)) or NPM_SCRIPT.match(x)
+                     or shell_script(x, cwd) is not None]
             return all(small(x, depth + 1) for x in tools)  # no known tool (`node check.mjs`): one process, one token
         if re.search(r"\bplaywright\b|[:\s]e2e\b", seg):
             return False  # spreads over its own workers whatever the filter
-        if COMMIT.search(seg):
-            return True  # its hooks lint staged files
-        if re.search(r"\b(?:npm|pnpm|yarn|bun)\s+(?:ci|install|i)(?=\s|$)", seg):
-            return True  # mostly downloads and file writes: one core is enough
+        if GIT.search(seg) or COMMIT.search(seg) or INSTALL.search(seg):
+            return True  # its hooks lint staged files; an install mostly downloads and writes files
         lint = LINTER.search(seg)
         if lint:  # small only when every path is a named file: not `.`, a directory or a glob
             paths = [a for a in lint.group(1).split() if not a.startswith("-") and not a.isdigit()]
@@ -411,14 +412,21 @@ def guard():
     return g
 
 
-def hook_runs(seg, cwd):
-    """Whether a git commit segment runs a repo hook, judged as the guard judges it. True when that cannot be told."""
+def shell_script(seg, cwd):
+    """The text of the shell script this step runs (`bash f`, `sh -e f`, `./f` with a shell shebang), read as the
+    guard reads it, or None. Sized by what it runs, so a script of light steps does not count as a whole suite."""
+    if not re.match(r"\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*/|(?:ba|z|da)?sh\s)", seg):
+        return None  # skip loading the guard
     try:
         g = guard()
         w, _ = g.strip_prefix(g.words_of(seg))
-        return g.git_heavy(w, cwd) if w and os.path.basename(w[0]) == "git" else True
+        path = w and g.script_file(w, cwd)
+        if not path:
+            return None
+        with open(path, errors="replace") as f:
+            return re.sub(r"(?m)^\s*#.*$", "", f.read(256 * 1024))  # a comment names tools it does not run
     except Exception:
-        return True
+        return None
 
 
 # Tools a script's heavy step may call by name. Run under a stand-in of each, a script holds no tokens itself:
@@ -596,7 +604,7 @@ PROGRESS = {"file": None}  # where this run's vitest reporter keeps its file cou
 def mark(fd, label, need, **extra):
     os.ftruncate(fd, 0)
     os.pwrite(fd, json.dumps({"pid": os.getpid(), "cwd": os.getcwd(), "cmd": label[:160], "tokens": need,
-                              "since": time.strftime("%H:%M:%S"), "log": log_of(label), "progress": PROGRESS["file"],
+                              "since": time.strftime("%H:%M:%S"), "at": int(time.time()), "log": log_of(label), "progress": PROGRESS["file"],
                               **extra}).encode(), 0)
 
 
@@ -972,6 +980,39 @@ def join_queue(label, need, node=False, suite=False):
 
 
 START = time.time()  # one wait limit for the service lock and the tokens together
+OWNER = {}  # the shell that started this run and the process above it, as they were when it started waiting
+
+
+def ppid_of(pid):
+    try:
+        out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout
+        return int(out.strip()) if out.strip() else 0
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None  # cannot tell
+
+
+def keep_waiting(what, checked=[0.0], said=[False]):
+    """Called on every turn of a wait. Past RUNNER_POOL_WAIT_MAX it says so once and keeps the run's place: giving up
+    only sends the caller to the back of the queue. A wait whose caller is gone (the shell that started it, or the
+    session above that shell, ended) leaves the queue, so a dead session's run does not hold a place."""
+    now = time.time()
+    if not OWNER:
+        OWNER.update(ppid=os.getppid(), gp=ppid_of(os.getppid()))
+    elif OWNER["ppid"] > 1:
+        gone = os.getppid() != OWNER["ppid"]
+        if not gone and now - checked[0] >= 10 and OWNER["gp"] not in (None, 0, 1):  # ps costs a process: not every turn
+            checked[0] = now
+            gp = ppid_of(OWNER["ppid"])
+            gone = gp is not None and gp != OWNER["gp"]
+        if gone:
+            print("[runner-pool] the session that started this run is gone; leaving the queue", file=sys.stderr, flush=True)
+            sys.exit(129)
+    if not said[0] and now - START > WAIT_MAX:
+        said[0] = True
+        print(f"[runner-pool] still waiting after {WAIT_MAX}s for {what}; this run keeps its place and starts when that "
+              "frees up. `runner-pool --health` shows the queue; narrow the run (one test file, -t or -k) if that is all "
+              "you need. Held by:", file=sys.stderr)
+        print("\n".join(holder_lines()) or "  (no holders)", file=sys.stderr, flush=True)
 
 
 def acquire_lock(path, label, what):
@@ -983,9 +1024,7 @@ def acquire_lock(path, label, what):
             if last:
                 print(f"[runner-pool] got {what} after {int(time.time() - start)}s", file=sys.stderr, flush=True)
             return fd
-        if time.time() - start > WAIT_MAX:
-            print(f"[runner-pool] gave up after {WAIT_MAX}s waiting for {what}", file=sys.stderr)
-            sys.exit(75)
+        keep_waiting(what)
         if time.time() - last >= 60:
             print(f"[runner-pool] waiting for {what}: {(holder(path) or {}).get('cmd', '?')}", file=sys.stderr, flush=True)
             last = time.time()
@@ -1054,12 +1093,7 @@ def acquire_tokens(need, label, remote=None):
                     if last:
                         print(f"[runner-pool] got {need} token(s) after {int(time.time() - start)}s", file=sys.stderr, flush=True)
                     return mine
-            if time.time() - start > WAIT_MAX:
-                print(f"[runner-pool] gave up after {WAIT_MAX}s waiting for {reason}. Held by:", file=sys.stderr)
-                print("\n".join(holder_lines()) or "  (no holders)", file=sys.stderr)
-                print("[runner-pool] narrow the run (a file, -t or -k name) so it needs 1 token, or retry later; "
-                      "do not split it into pieces", file=sys.stderr)
-                sys.exit(75)
+            keep_waiting(reason)
             if first and remote:
                 first = False
                 continue  # none free here: try the node at once
@@ -1109,6 +1143,50 @@ def status(as_json=False):
         print(f"  node {n['host']}: {len(busy)} of {n['slots']} slots{' (unreachable)' if node_down(n['host']) else ''}")
         for h in busy:
             print(f"    {h.get('cmd', '?')}  (since {h.get('since', '?')})")
+
+
+def span(s):
+    s = int(s)
+    return f"{s // 60}m{s % 60:02d}s" if s >= 60 else f"{s}s"
+
+
+def health(as_json=False):
+    """The pool in numbers, to read after changing a setting: tokens in use, big runs queued and how long the longest
+    has waited, how long runs of the last hour waited, and how much each node takes."""
+    now = time.time()
+    used = sum(h["held"] for h in holders())
+    waiting = [holder(p) or {} for p in queue()]
+    waits = [now - h["at"] for h in waiting if isinstance(h.get("at"), (int, float))]
+    recent = []  # (seconds waited, where it ran) of each run started in the last hour
+    try:
+        with open(RUNS) as f:
+            lines = f.readlines()[-5000:]
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            r = json.loads(line)
+            if now - time.mktime(time.strptime(r["start"], "%Y-%m-%dT%H:%M:%S")) <= 3600:
+                recent.append((float(r.get("waited") or 0), r.get("host") or "local"))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    ws = sorted(w for w, _ in recent)
+    d = {"tokens": TOKENS, "tokens_in_use": used, "small_lane": LANE, "queue": len(waiting),
+         "longest_wait_s": round(max(waits)) if waits else 0, "runs_last_hour": len(recent),
+         "wait_median_s": round(ws[len(ws) // 2], 1) if ws else 0, "wait_max_s": round(ws[-1], 1) if ws else 0,
+         "nodes": [{"host": n["host"], "slots": n["slots"], "down": node_down(n["host"]),
+                    "in_use": sum(1 for i in range(n["slots"]) if not is_free(slot_path(n["host"], i))),
+                    "runs_last_hour": sum(1 for _, h in recent if h == n["host"])} for n in nodes()]}
+    if as_json:
+        print(json.dumps(d))
+        return
+    print(f"tokens in use {used} of {TOKENS} ({LANE} kept for narrow runs)")
+    print(f"queue: {len(waiting)} big run(s) waiting" + (f", longest {span(d['longest_wait_s'])}" if waits else ""))
+    print(f"last hour: {len(recent)} run(s)" + (f", wait median {span(d['wait_median_s'])}, longest {span(d['wait_max_s'])}"
+                                               if ws else ""))
+    for n in d["nodes"]:
+        print(f"node {n['host']}: {n['in_use']} of {n['slots']} slots in use, {n['runs_last_hour']} run(s) in the last hour"
+              + (" (unreachable)" if n["down"] else ""))
 
 
 def node_load(host, files=()):
@@ -1654,7 +1732,7 @@ def run(argv):
     if stepwise(script):
         run_steps(script)
     need, t0, note = need_of(label), time.time(), None
-    if need == 0:  # a push and light git commands: run now, holding nothing
+    if need == 0 and not ci:  # git and package installs: run now, holding nothing
         try:
             os.execvp("bash", ["bash", "-c", argv[0]]) if shell else os.execvp(argv[0], argv)
         except FileNotFoundError:
@@ -1674,7 +1752,8 @@ def run(argv):
         PROGRESS["file"] = vitest["RUNNER_POOL_PROGRESS"]
         atexit.register(remove_quietly, PROGRESS["file"])
     svc = acquire_lock(SVC, label, "the shared service stack") if SERVICES and re.search(SERVICES, label) else None
-    while True:
+    got = {}  # an npm ci holds nothing either, but stays here to stamp what it installed
+    while need:
         got = acquire_tokens(need, label, (lambda: remote_slot(plan, label)) if plan else None)
         if not isinstance(got, tuple):
             break
@@ -1682,7 +1761,7 @@ def run(argv):
         if all(usable(plan, n) for n in plan["nodes"]):
             plan = None
     mine, t1 = got, time.time()
-    n = str(len(mine))
+    n = str(max(1, len(mine)))
     flags = os.environ.get("MAKEFLAGS", "")
     env = dict(os.environ, RUNNER_POOL_WORKERS=n, VITEST_MAX_WORKERS=n, VITEST_MAX_THREADS=n, VITEST_MAX_FORKS=n,
                VITEST_MIN_THREADS="1", VITEST_MIN_FORKS="1", PYTEST_XDIST_AUTO_NUM_WORKERS=n,
@@ -1809,6 +1888,8 @@ def main():
         print(__doc__)
     elif a[0] == "--status":
         status("--json" in a[1:])
+    elif a[0] == "--health":
+        health("--json" in a[1:])
     elif a[0] == "--reap":
         reap("--kill" in a)
     elif a[0] == "--step" and len(a) > 1:
