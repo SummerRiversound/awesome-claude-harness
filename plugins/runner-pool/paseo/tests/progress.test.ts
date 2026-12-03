@@ -113,6 +113,24 @@ test('progress: real output wins, then the time against the usual time, else non
   assert.equal(await progressOf(running({}), NOW), null)
 })
 
+test('progress: runner-pool\'s reporter file wins over the log while it is under a minute old', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rp-progress-'))
+  const vlog = join(dir, 'v.log')
+  writeFileSync(vlog, upTo(fixture('vitest-default.log'), 'merge.test.ts'))
+  const file = join(dir, 'progress-1.json')
+  const cmd = `npx vitest run a.test.ts b.test.ts c.test.ts > ${vlog} 2>&1`
+  writeFileSync(file, JSON.stringify({ done: 7, total: 20, failed: 1, updated: NOW - 5_000 }))
+  assert.deepEqual(await progressOf(running({ log: vlog, eta, cmd, progressFile: file }), NOW), { done: 7, total: 20, pct: 0.35, basis: 'files' })
+  writeFileSync(file, JSON.stringify({ done: 7, total: 20, failed: 1, updated: NOW - 61_000 })) // vitest stopped writing
+  assert.deepEqual(await progressOf(running({ log: vlog, eta, cmd, progressFile: file }), NOW), { done: 2, total: 3, pct: 2 / 3, basis: 'files' })
+  writeFileSync(file, '{"done":') // caught mid-write: the log decides
+  assert.equal((await progressOf(running({ log: vlog, eta, cmd, progressFile: file }), NOW))?.done, 2)
+  // a node run: the copy the node read returned, never a local read of the node's path
+  const node = running({ where: 'node', eta, progressFile: `node:${file}`, progressNow: { done: 20, total: 20, failed: 0, updated: NOW - 1_000 } })
+  assert.deepEqual(await progressOf(node, NOW), { done: 20, total: 20, pct: 1, basis: 'files' })
+  assert.equal((await progressOf({ ...node, progressNow: null }, NOW))?.basis, 'time')
+})
+
 test('progress: a log over 200 MB is not read, and waiting or finished runs are not read at all', async () => {
   const big = join(mkdtempSync(join(tmpdir(), 'rp-progress-')), 'big.log')
   writeFileSync(big, '')

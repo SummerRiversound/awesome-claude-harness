@@ -22,6 +22,9 @@ export const progress = z.object({
   done: z.number().nullable(), total: z.number().nullable(), pct: z.number(), basis: z.enum(['pytest', 'files', 'time']),
 })
 
+/** What runner-pool's vitest reporter keeps for a run: test files done, of total, failed; `updated` in epoch ms. */
+export const fileCount = z.object({ done: z.number(), total: z.number(), failed: z.number(), updated: z.number() })
+
 /** One run on the timeline, in epoch ms: queued, then started, then ended (now while it runs or waits). */
 export const span = z.object({
   queued: z.number(), start: z.number(), end: z.number(), kind,
@@ -35,6 +38,10 @@ export const span = z.object({
   eta: eta.nullable().optional(),
   /** The file a running run's output goes to, when its command redirects it. */
   log: z.string().nullable().optional(),
+  /** Where a running vitest run's reporter keeps its file count: a path on this machine, or `<host>:<path>` on a node. */
+  progressFile: z.string().nullable().optional(),
+  /** A node run's file count as runner-pool read it in its node read, `updated` moved to this machine's clock. */
+  progressNow: fileCount.nullable().optional(),
   progress: progress.nullable().optional(),
 })
 
@@ -55,6 +62,7 @@ export type Kind = z.infer<typeof kind>
 export type Span = z.infer<typeof span>
 export type Eta = z.infer<typeof eta>
 export type Progress = z.infer<typeof progress>
+export type FileCount = z.infer<typeof fileCount>
 export type NodeState = StatusView['nodes'][number]
 
 export const statusRpc = defineRpc({ name: 'status.read', input: z.object({}), output: statusView })

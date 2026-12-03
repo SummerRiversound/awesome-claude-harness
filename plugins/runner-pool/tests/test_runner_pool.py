@@ -1,5 +1,5 @@
 """Run: python3 -m unittest discover -s plugins/runner-pool/tests"""
-import json, os, shlex, subprocess, sys, tempfile, threading, time, unittest
+import json, os, shlex, shutil, subprocess, sys, tempfile, threading, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUARD = os.path.join(ROOT, "hooks", "guard.py")
@@ -1002,6 +1002,42 @@ class RemoteTest(unittest.TestCase):
         with open(self.conf) as f:
             self.assertEqual(f.read().splitlines(), ["node slots=4"])
 
+    def test_a_vitest_check_on_a_node_gets_the_reporter_there(self):
+        vitest_project(self.repo, files={".gitignore": "node_modules/\nout.txt\n"})  # vitest here decides the plan
+        make_hook(os.path.join(self.bin, "vitest"), FAKE_VITEST)  # the node's vitest, found on its PATH
+        slot = os.path.join(self.home, ".cache", "runner-pool-remote", "proj", "slot0")
+        p, out = self.run_here("vitest run a.test.ts > out.txt 2>&1", AI_AGENT="")
+        self.assertIn("running on node", p.stderr)
+        # the node has no vitest package yet (npm ci installed nothing): the probe there fails and adds nothing
+        self.assertEqual(json.loads(out)["args"], ["run", "a.test.ts"])
+        self.assertTrue(os.path.exists(os.path.join(slot, ".heavy-vitest-progress.mjs")))
+        self.assertTrue(os.path.exists(os.path.join(slot, ".heavy-vitest-preload.cjs")))
+        vitest_project(slot)
+        p, out = self.run_here("vitest run a.test.ts > out.txt 2>&1", AI_AGENT="")
+        got = json.loads(out)
+        self.assertEqual(got, {"args": ["run", "a.test.ts", "--reporter=default",
+                                        f"--reporter={slot}/.heavy-vitest-progress.mjs"],
+                               "progress": f"{slot}/.heavy-progress.json"})
+
+    def test_status_reads_a_node_runs_progress_in_its_node_read(self):
+        with open(self.conf, "w") as f:
+            f.write("node slots=1\n")
+        tokens = os.path.join(self.tmp, "tokens")
+        os.makedirs(tokens, exist_ok=True)
+        rel = ".cache/runner-pool-remote/proj/slot0/.heavy-progress.json"
+        os.makedirs(os.path.dirname(os.path.join(self.home, rel)))
+        with open(os.path.join(self.home, rel), "w") as f:
+            json.dump({"done": 4, "total": 9, "failed": 1, "updated": int(time.time() * 1000)}, f)
+        fd = try_hold(os.path.join(tokens, "remote-node-0.lock"))
+        os.pwrite(fd, json.dumps({"pid": 1, "cmd": "vitest run", "since": "00:00:00", "progress": f"node:{rel}"}).encode(), 0)
+        try:
+            r = json.loads(subprocess.run([RUN, "--status", "--json"], capture_output=True, text=True,
+                                          env=self.env_for()).stdout)["nodes"][0]["running"][0]
+        finally:
+            os.close(fd)
+        self.assertEqual((r["progress"], r["progress_now"]["done"], r["progress_now"]["total"]), (f"node:{rel}", 4, 9))
+        self.assertLess(abs(r["progress_now"]["updated"] - time.time() * 1000), 3000)
+
 
 class ScriptStepsTest(unittest.TestCase):
     """A script runs without tokens; each heavy step in it queues on its own."""
@@ -1155,3 +1191,161 @@ def try_hold(path):
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     os.write(fd, json.dumps({"pid": os.getpid(), "cmd": "held by test", "tokens": 1, "since": "00:00:00"}).encode())
     return fd
+
+
+REPORTER = os.path.join(ROOT, "scripts", "vitest-progress.mjs")
+# Stands in for vitest's CLI: prints the arguments it got (after runner-pool's preload) and where its progress goes,
+# and writes that file as the reporter would.
+FAKE_VITEST = """#!/usr/bin/env node
+const f = process.env.RUNNER_POOL_PROGRESS
+console.log(JSON.stringify({ args: process.argv.slice(2), progress: f || null }))
+if (f) require('fs').writeFileSync(f, JSON.stringify({ done: 1, total: 2, failed: 0, updated: Date.now() }))
+setTimeout(() => {}, Number(process.env.FAKE_VITEST_MS || 0))
+"""
+# vitest's fallback when no reporter is set, as its resolveConfig writes it: 4.1 and 3.x.
+FALLBACK_41 = """import { isAgent, isCI, provider } from 'std-env';
+	if (!resolved.reporters.length) {
+		resolved.reporters.push([isAgent ? "agent" : "default", {}]);
+		// also enable github-actions reporter as a default
+		if (process.env.GITHUB_ACTIONS === "true") resolved.reporters.push(["github-actions", {}]);
+	}
+"""
+FALLBACK_3 = FALLBACK_41.replace('isAgent ? "agent" : "default"', '"default"')
+
+
+def vitest_project(dir, fallback=FALLBACK_41, std_env=True, scripts=None, files=None):
+    """A project whose vitest is FAKE_VITEST, with `fallback` as vitest's code and a std-env that reads AI_AGENT."""
+    tree = {"package.json": json.dumps({"name": "p", "version": "1.0.0", "scripts": scripts or {"test": "vitest run"}}),
+            "node_modules/vitest/package.json": json.dumps({"name": "vitest", "version": "4.1.0"}),
+            "node_modules/vitest/dist/chunks/coverage.js": fallback, **(files or {})}
+    if std_env:
+        tree["node_modules/std-env/package.json"] = json.dumps({"name": "std-env", "type": "module", "exports": "./index.mjs"})
+        tree["node_modules/std-env/index.mjs"] = "export const isAgent = !!process.env.AI_AGENT\n"
+    for name, body in tree.items():
+        os.makedirs(os.path.dirname(os.path.join(dir, name)), exist_ok=True)
+        with open(os.path.join(dir, name), "w") as f:
+            f.write(body)
+    os.makedirs(os.path.join(dir, "node_modules", ".bin"), exist_ok=True)
+    make_hook(os.path.join(dir, "node_modules", ".bin", "vitest"), FAKE_VITEST)
+    return dir
+
+
+class VitestProgressTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = os.path.realpath(tempfile.mkdtemp())
+        self.pool = os.path.join(self.dir, "pool")
+        self.env = {k: v for k, v in BASE.items() if k not in ("AI_AGENT", "GITHUB_ACTIONS")}
+        self.env.update(RUNNER_POOL_DIR=self.pool, RUNNER_POOL_TOKENS="3", RUNNER_POOL_MEM_MIN="0",
+                        RUNNER_POOL_NODES=os.devnull)
+
+    def vitest(self, cmd, project, **env):
+        """What the fake vitest received; checks the progress file is gone once the run ends."""
+        p = subprocess.run([RUN, cmd], cwd=project, capture_output=True, text=True, env=dict(self.env, **env), timeout=60)
+        got = json.loads(p.stdout.strip().splitlines()[-1])
+        if got["progress"]:
+            self.assertTrue(got["progress"].startswith(os.path.join(self.pool, "progress-")), got)
+            self.assertFalse(os.path.exists(got["progress"]))
+        return got["args"], p.stdout
+
+    def test_a_vitest_run_keeps_the_reporters_it_would_have_had_and_gets_the_progress_one(self):
+        project = vitest_project(os.path.join(self.dir, "p"))
+        ours = f"--reporter={REPORTER}"
+        for cmd, env, args in [
+            ("node_modules/.bin/vitest run a.test.ts", {"AI_AGENT": "claude"}, ["run", "a.test.ts", "--reporter=agent", ours]),
+            ("node_modules/.bin/vitest run a.test.ts", {}, ["run", "a.test.ts", "--reporter=default", ours]),
+            ("node_modules/.bin/vitest run a.test.ts", {"GITHUB_ACTIONS": "true"},
+             ["run", "a.test.ts", "--reporter=default", "--reporter=github-actions", ours]),
+            ("node_modules/.bin/vitest run --reporter=dot a.test.ts", {"AI_AGENT": "claude"},
+             ["run", "--reporter=dot", "a.test.ts", ours]),
+            ("node_modules/.bin/vitest related src/a.ts > out.log 2>&1; cat out.log", {}, ["related", "src/a.ts", "--reporter=default", ours]),
+            ("cd sub && ../node_modules/.bin/vitest run", {}, ["run", "--reporter=default", ours]),
+        ]:
+            with self.subTest(cmd=cmd, env=env):
+                os.makedirs(os.path.join(project, "sub"), exist_ok=True)
+                self.assertEqual(self.vitest(cmd, project, **env)[0], args)
+
+    def test_a_copy_of_the_script_without_its_helper_files_leaves_vitest_alone(self):
+        project = vitest_project(os.path.join(self.dir, "p"))
+        lone = os.path.join(self.dir, "lone")
+        os.makedirs(lone)
+        shutil.copy(RUN, os.path.join(lone, "runner-pool"))  # as an older cache dir gets only the script
+        shutil.copy(os.path.join(os.path.dirname(RUN), "..", "hooks", "guard.py"), lone)
+        p = subprocess.run([os.path.join(lone, "runner-pool"), "node_modules/.bin/vitest run a.test.ts"], cwd=project,
+                           capture_output=True, text=True, env=dict(self.env, AI_AGENT="claude"), timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout.strip().splitlines()[-1])["args"], ["run", "a.test.ts"])
+
+    def test_npm_test_prints_the_script_line_it_always_printed(self):
+        project = vitest_project(os.path.join(self.dir, "p"))
+        args, out = self.vitest("npm test -- a.test.ts", project, AI_AGENT="claude")
+        self.assertEqual(args, ["run", "a.test.ts", "--reporter=agent", f"--reporter={REPORTER}"])
+        self.assertIn("> vitest run a.test.ts\n", out)
+        self.assertNotIn("--reporter", out.split("{")[0])
+
+    def test_vitest_3_falls_back_to_default_even_in_an_agent_session(self):
+        project = vitest_project(os.path.join(self.dir, "p"), fallback=FALLBACK_3, std_env=False)
+        self.assertEqual(self.vitest("node_modules/.bin/vitest run", project, AI_AGENT="claude")[0],
+                         ["run", "--reporter=default", f"--reporter={REPORTER}"])
+
+    def test_no_reporter_is_added_where_the_run_could_lose_its_own(self):
+        base = {"base.ts": "export default { test: { reporters: ['verbose'] } }\n"}
+        for name, project, cmd in [
+            ("config sets reporters", {"files": {"vitest.config.ts": "export default { test: { reporters: ['verbose'] } }"}}, "run"),
+            ("a local base config sets them", {"files": {**base, "vite.config.mts": "import b from './base'\nexport default b"}}, "run"),
+            ("an import that cannot be found", {"files": {"vitest.config.ts": "import b from './gone'\nexport default b"}}, "run"),
+            ("watch", {}, "watch"), ("--watch", {}, "--watch"), ("list", {}, "list"),
+            ("unknown fallback code", {"fallback": "if (!resolved.reporters.length) resolved.reporters.push(['x'])"}, "run"),
+            ("std-env missing", {"std_env": False}, "run"),
+        ]:
+            with self.subTest(name):
+                p = vitest_project(os.path.join(self.dir, name.replace(" ", "-")), **project)
+                self.assertEqual(self.vitest(f"node_modules/.bin/vitest {cmd}", p)[0], [cmd])
+
+    def test_only_the_calls_it_planned_get_the_flags(self):
+        project = vitest_project(os.path.join(self.dir, "p"), scripts={"test": "vitest run && echo done"})
+        p = subprocess.run([RUN, "node_modules/.bin/vitest run a.test.ts; node_modules/.bin/vitest --watch; npm test"],
+                           cwd=project, capture_output=True, text=True, env=self.env, timeout=60)
+        got = [json.loads(l)["args"] for l in p.stdout.splitlines() if l.startswith("{")]
+        self.assertEqual(got, [["run", "a.test.ts", "--reporter=default", f"--reporter={REPORTER}"], ["--watch"], ["run"]])
+
+    def test_the_lock_names_the_progress_file_until_the_run_ends(self):
+        project = vitest_project(os.path.join(self.dir, "p"))
+        p = subprocess.Popen([RUN, "node_modules/.bin/vitest run"], cwd=project, env=dict(self.env, FAKE_VITEST_MS="3000"),
+                             stdout=subprocess.DEVNULL)
+        try:
+            for _ in range(100):
+                hs = json.loads(subprocess.run([RUN, "--status", "--json"], capture_output=True, text=True,
+                                               env=self.env).stdout)["holders"]
+                if hs and hs[0]["progress"] and os.path.exists(hs[0]["progress"]):
+                    break
+                time.sleep(0.1)
+            self.assertEqual(hs[0]["progress"], os.path.join(self.pool, f"progress-{p.pid}.json"))
+            with open(hs[0]["progress"]) as f:
+                self.assertEqual(json.load(f)["done"], 1)
+        finally:
+            p.wait(30)
+        self.assertFalse(os.path.exists(hs[0]["progress"]))
+
+    def test_the_reporter_counts_finished_files_and_writes_at_most_every_half_second(self):
+        out = os.path.join(self.dir, "progress.json")
+        script = f"""
+import Reporter from {json.dumps(REPORTER)}
+import {{ readFileSync }} from 'node:fs'
+let t = 1000
+const r = new Reporter({{ path: {json.dumps(out)}, now: () => t }})
+const read = () => JSON.parse(readFileSync({json.dumps(out)}, 'utf8'))
+const seen = []
+r.onTestRunStart([1, 2, 3]); seen.push(read())
+t += 600; r.onTestModuleEnd({{ state: () => 'passed' }}); seen.push(read())
+t += 100; r.onTestModuleEnd({{ state: () => 'failed' }}); seen.push(read())
+r.onTestRunEnd(); seen.push(read())
+console.log(JSON.stringify(seen))
+"""
+        p = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout), [
+            {"done": 0, "total": 3, "failed": 0, "updated": 1000},
+            {"done": 1, "total": 3, "failed": 0, "updated": 1600},
+            {"done": 1, "total": 3, "failed": 0, "updated": 1600},  # 100 ms later: held back
+            {"done": 2, "total": 3, "failed": 1, "updated": 1700}])
+

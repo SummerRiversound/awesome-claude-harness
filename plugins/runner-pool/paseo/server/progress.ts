@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process'
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Progress, Span } from '../shared/status'
+import { fileCount, type FileCount, type Progress, type Span } from '../shared/status'
 
 const TAIL = 64 * 1024
 const MAX = 200 * 1024 * 1024
 const COUNT_TTL = 10 * 60_000
+const FRESH = 60_000
 
 export const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
 
@@ -121,8 +122,24 @@ const runDir = (cmd: string, cwd: string) => {
   return cd ? join(cwd, cd[1].replace(/^['"]|['"]$/g, '')) : cwd
 }
 
-/** Progress for one running run: from its output when it says how far it is, else its time against its usual time. */
+/** A running run's file count from runner-pool's vitest reporter: the copy the node read returned, else the file
+ * here; null when there is none, or it is over a minute old (the reporter rewrites it every 10 s while vitest runs). */
+export function reporterCount(s: Span, now: number): FileCount | null {
+  let c = s.progressNow ?? null
+  if (!c && s.progressFile?.startsWith('/')) {
+    try { c = fileCount.parse(JSON.parse(readFileSync(s.progressFile, 'utf8'))) } catch { /* not written yet, or gone */ }
+  }
+  return c && c.total > 0 && now - c.updated < FRESH ? c : null
+}
+
+/** Progress for one running run: from its vitest reporter or its output when they say how far it is, else its time
+ * against its usual time. */
 export async function progressOf(s: Span, now: number): Promise<Progress | null> {
+  const count = reporterCount(s, now)
+  if (count) {
+    const done = Math.min(count.done, count.total)
+    return { done, total: count.total, pct: done / count.total, basis: 'files' }
+  }
   const tail = s.log ? readTail(s.log) : null
   if (tail) {
     const p = pytestPct(tail.text)
