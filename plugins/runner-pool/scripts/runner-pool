@@ -7,7 +7,7 @@
   runner-pool --status --json            the same as one JSON object
   runner-pool --reap [--kill]            your orphaned test/build processes (parent gone, >30 min)
   runner-pool --size <command>           print the size runner-pool would give the command
-  runner-pool --add-node <ssh host> [slots=N] [workers=N]   check a machine and send checks to it too
+  runner-pool --add-node <ssh host> [slots=N] [workers=N] [checks=npm,uv]   check a machine and send checks to it too
   runner-pool --remove-node <ssh host>
 
 Every session on this computer draws from one pool of RUNNER_POOL_TOKENS tokens (default: cores - 1).
@@ -35,7 +35,8 @@ Nodes, other machines reached by ssh, take whole checks that only read the tree 
 or related, tsc, eslint, uv run pytest / pyright, optionally after timeout N, nice or VAR=value; not with --fix, -u, --write,
 --coverage, --changed or a path of this machine; output
 redirections and a pipe into tail or head stay here). ~/.config/runner-pool/nodes lists them, one line each:
-<ssh host> [slots=N] [workers=N] (slots default 2); --add-node writes it. A check takes a free slot on the
+<ssh host> [slots=N] [workers=N] [checks=npm,uv] (slots default 2; checks=npm keeps Python checks off a
+node that runs them slowly or differently); --add-node writes it. A check takes a free slot on the
 node with the largest share of its slots free; one that fails to reach or set up a node tries the next,
 then the tokens here. The working tree as it is (uncommitted edits and new
 files, not ignored ones) goes over as a parentless git commit, npm ci (or uv sync) runs there when
@@ -642,8 +643,9 @@ def log_run(**rec):
 
 
 def nodes():
-    """The nodes in the config, in its order: one line each, `<ssh host> [slots=N] [workers=N]`, # comments allowed.
-    slots defaults to 2; workers to the node's cores - 1 split over its slots."""
+    """The nodes in the config, in its order: one line each, `<ssh host> [slots=N] [workers=N] [checks=npm,uv]`,
+    # comments allowed. slots defaults to 2; workers to the node's cores - 1 split over its slots; checks (which
+    kinds of project it takes: npm, uv) to both."""
     try:
         with open(NODES_CONF) as f:
             lines = f.read().splitlines()
@@ -654,7 +656,8 @@ def nodes():
         w = line.split("#", 1)[0].split()
         if w and "=" not in w[0]:
             n = dict(x.split("=", 1) for x in w[1:] if "=" in x)
-            out.append({"host": w[0], "slots": max(1, int(n.get("slots", 2))), "workers": n.get("workers")})
+            out.append({"host": w[0], "slots": max(1, int(n.get("slots", 2))), "workers": n.get("workers"),
+                        "checks": set(n.get("checks", "npm,uv").split(","))})
     return out
 
 
@@ -777,6 +780,8 @@ def usable(plan, node):
     """Why this node cannot take the plan's check now, or None."""
     if node["host"] in plan["tried"]:
         return "tried"
+    if ("uv" if plan["lock"] == "uv.lock" else "npm") not in node["checks"]:
+        return f"{node['host']} takes only {','.join(sorted(node['checks']))} checks"
     if node_down(node["host"]):
         return f"{node['host']} recently unreachable"
     if flag_recent(setup_failed_path(plan, node), SETUP_FOR):
@@ -1060,7 +1065,7 @@ def add_node(host, opts):
         sys.exit(f"[runner-pool] {host} needs git on the PATH of a login shell; nothing was added")
     o = dict(x.split("=", 1) for x in opts if "=" in x)
     slots = o.get("slots") or str(max(1, (cores or 3) // 3))
-    line = " ".join([host, f"slots={slots}"] + ([f"workers={o['workers']}"] if o.get("workers") else []))
+    line = " ".join([host, f"slots={slots}"] + [f"{k}={o[k]}" for k in ("workers", "checks") if o.get(k)])
     write_nodes(config_lines(host), line)
     print(f"[runner-pool] {host}: {cores or '?'} cores, {slots} slots; written to {NODES_CONF}")
     if missing:

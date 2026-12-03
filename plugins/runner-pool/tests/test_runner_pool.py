@@ -666,6 +666,14 @@ class RemoteTest(unittest.TestCase):
         self.assertNotIn("setup on node", p.stderr)  # not tried again
         self.assertIn("failed recently", self.runs()[-1]["note"])
 
+    def test_a_node_limited_to_npm_checks_leaves_python_checks_here(self):
+        self.add_uv_lock()
+        p, _ = self.run_here("uv run pytest > out.txt 2>&1", nodes="node slots=1 checks=npm\n")
+        self.assertNotIn("running on node", p.stderr)
+        self.assertEqual(self.runs()[-1]["host"], "local")
+        p, _ = self.run_here("npm run type-check > out.txt 2>&1", nodes="node slots=1 checks=npm\n")
+        self.assertIn("running on node", p.stderr)
+
     def test_a_pytest_check_without_a_uv_lock_stays_here(self):
         p, _ = self.run_here("uv run pytest -q > out.txt 2>&1")
         self.assertNotIn("running on node", p.stderr)
@@ -826,10 +834,10 @@ class RemoteTest(unittest.TestCase):
         p = add("node", "slots=2")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertRegex(p.stdout, r"ok\s+git")
-        add("desk", "slots=3", "workers=2")
+        add("desk", "slots=3", "workers=2", "checks=npm")
         add("node", "slots=4")  # updates its line, keeps the other
         with open(self.conf) as f:
-            self.assertEqual(f.read().splitlines(), ["desk slots=3 workers=2", "node slots=4"])
+            self.assertEqual(f.read().splitlines(), ["desk slots=3 workers=2 checks=npm", "node slots=4"])
         p = add("down")
         self.assertEqual(p.returncode, 1)
         self.assertIn("cannot reach down", p.stdout)
