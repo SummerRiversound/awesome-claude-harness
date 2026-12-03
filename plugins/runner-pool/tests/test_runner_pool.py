@@ -852,6 +852,17 @@ class RemoteTest(unittest.TestCase):
         self.assertNotIn("running on node", p.stderr)
         self.assertEqual(self.runs()[-1]["host"], "local")
 
+    def test_a_check_quicker_on_the_node_goes_there_while_tokens_here_are_free(self):
+        self.log_runs(("local", 30), ("node", 10))
+        p, _ = self.run_here("npm run type-check > out.txt 2>&1", busy=False)
+        self.assertIn("running on node", p.stderr)
+
+    def test_a_check_no_quicker_on_the_node_takes_free_tokens_here(self):
+        self.log_runs(("local", 30), ("node", 31))
+        p, _ = self.run_here("npm run type-check > out.txt 2>&1", busy=False)
+        self.assertNotIn("running on node", p.stderr)
+        self.assertEqual(self.runs()[-1]["host"], "local")
+
     def test_a_check_takes_the_node_when_it_is_about_as_quick_there(self):
         self.log_runs(("local", 30), ("node", 31))
         p, _ = self.run_here("npm run type-check > out.txt 2>&1")
