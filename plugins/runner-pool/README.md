@@ -39,7 +39,9 @@ makes those commands share the cores instead.
 4. When the run ends, its whole process group is stopped, so no test workers are left behind.
    That includes anything started inside it with `&`. If the wrapper itself is killed, the
    command keeps its tokens until it exits, and so does anything it left running in the background.
-5. If free memory is low and other runs are going, a new run waits for memory too.
+5. If memory is short (free memory under 15%, or macOS reports memory pressure) and other runs
+   are going, a new run waits for memory too. A whole test suite also waits while another one runs
+   on this machine, since a suite keeps growing after it starts; other big runs go ahead of it.
 6. Other machines you reach by ssh (a desktop, a spare laptop, a home server: as many as you have)
    take checks too. Attach each one with `runner-pool --add-node <ssh host>`: it checks that the
    machine answers without a password and has git, Node.js, uv, Rust and a C compiler, says what is
