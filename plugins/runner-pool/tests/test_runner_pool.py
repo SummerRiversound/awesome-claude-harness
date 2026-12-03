@@ -258,6 +258,41 @@ def size(label, cwd=None, **env):
                               env=dict(BASE, RUNNER_POOL_DIR=d, **env)).stdout.strip()
 
 
+class HandOverTest(unittest.TestCase):
+    """An older install hands each run and each hook call to the newest install in the same plugin cache."""
+
+    def install(self, root, plugin, version, script_name, script, guard):
+        for sub, name, body in (("scripts", script_name, script), ("hooks", "guard.py", guard)):
+            d = os.path.join(root, plugin, version, sub)
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, name), "w") as f:
+                f.write(body)
+
+    def test_an_older_install_and_a_heavy_run_copy_hand_over_to_the_newest(self):
+        real_script, real_guard = open(RUN).read(), open(GUARD).read()
+        stub = "import sys\nprint('newest', *sys.argv[1:])\n"
+        with tempfile.TemporaryDirectory() as root:
+            self.install(root, "runner-pool", "2.0.0", "runner-pool", real_script, real_guard)
+            self.install(root, "heavy-run", "1.9.0", "heavy-run", real_script, real_guard)
+            self.install(root, "runner-pool", "10.0.0", "runner-pool", stub, stub)
+            for path in (os.path.join(root, "runner-pool", "2.0.0", "scripts", "runner-pool"),
+                         os.path.join(root, "heavy-run", "1.9.0", "scripts", "heavy-run")):
+                out = subprocess.run([sys.executable, "-I", path, "--size", "true"], capture_output=True, text=True, env=BASE)
+                self.assertEqual(out.stdout.strip(), "newest --size true", path)
+            out = subprocess.run([sys.executable, "-I", os.path.join(root, "runner-pool", "2.0.0", "hooks", "guard.py")],
+                                 input="{}", capture_output=True, text=True, env=BASE)
+            self.assertEqual(out.stdout.strip(), "newest")
+
+    def test_the_newest_install_runs_itself(self):
+        real_script = open(RUN).read()
+        with tempfile.TemporaryDirectory() as root:
+            self.install(root, "runner-pool", "1.0.0", "runner-pool", "print('older')\n", "print('older')\n")
+            self.install(root, "runner-pool", "10.0.0", "runner-pool", real_script, open(GUARD).read())
+            out = subprocess.run([sys.executable, "-I", os.path.join(root, "runner-pool", "10.0.0", "scripts", "runner-pool"),
+                                  "--size", "npx vitest run src/a.test.ts"], capture_output=True, text=True, env=BASE)
+            self.assertEqual(out.stdout.strip(), "small")
+
+
 class SizeTest(unittest.TestCase):
     def test_a_tool_named_in_printed_or_searched_text_does_not_count(self):
         run = 'npx eslint src/a.test.tsx && npx vitest run src/a.test.tsx > log 2>&1; echo vitest=$?; rg "Tests " log'
