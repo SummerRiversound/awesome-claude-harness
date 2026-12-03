@@ -368,7 +368,7 @@ def stepwise(label):
         g = guard()
         segs = g.segments(g.strip_heredocs(label))
         if len(segs) != 1:
-            return False
+            return light_chain_with_pushes(g, segs)
         w, bypass = g.strip_prefix(g.words_of(re.sub(r"\d?>>?&?\s*\S+", "", segs[0])))
         if not w or bypass:
             return False
@@ -383,6 +383,25 @@ def stepwise(label):
             return steps_only(g, f.read(256 * 1024), os.getcwd())
     except Exception:
         return False
+
+
+def light_chain_with_pushes(g, segs):
+    """True for a chain such as `git add f && git commit -m x && git push` whose pushes can each run their hook's
+    heavy steps on their own and whose other parts run nothing heavy. A cd would move the repository a hook belongs
+    to, so a chain with one stays under one hold."""
+    pushes = 0
+    for seg in segs:
+        w, bypass = g.strip_prefix(g.words_of(re.sub(r"\d?>>?&?\s*\S+", "", seg)))
+        if not w or bypass or os.path.basename(w[0]) == "cd":
+            return False
+        hook = push_hook(g, w) if os.path.basename(w[0]) == "git" else None
+        if hook:
+            if not steps_only(g, hook[1], hook[0]):
+                return False
+            pushes += 1
+        elif TOOL.search(seg) and runs_a_tool(seg) and need_of(seg) != 1:
+            return False
+    return pushes > 0
 
 
 def step_dir():
