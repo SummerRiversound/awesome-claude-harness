@@ -386,6 +386,71 @@ class SizeTest(unittest.TestCase):
             self.assertEqual(size("npx vitest run src/a.test.ts && git push", d), "small")
 
 
+class RelatedSizeTest(unittest.TestCase):
+    """`vitest related <files>` is sized by the test files its import graph reaches, not as a third of the suite."""
+
+    def setUp(self):
+        self.dir = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.write("vite.config.ts", "export default {}\n")
+        self.write("package.json", "{}\n")
+        self.write("src/a.ts", "export const a = 1\n")
+        self.write("src/b.ts", "import { a } from './a'\nexport const b = a\n")
+        self.write("src/a.test.ts", "import { a } from './a'\n")
+        self.write("src/b.test.ts", "import { b } from '@src/b'\n")
+        self.write("src/shared.ts", "export const s = 1\n")
+        for i in range(21):
+            self.write(f"src/s{i}.test.ts", "import { s } from './shared'\n")
+
+    def write(self, name, text):
+        path = os.path.join(self.dir, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def kind(self, cmd):
+        import importlib.machinery, importlib.util
+        loader = importlib.machinery.SourceFileLoader("runner_pool_kind", RUN)
+        rp = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(rp)
+        here = os.getcwd()
+        os.chdir(self.dir)
+        try:
+            return rp.kind_of(cmd)
+        finally:
+            os.chdir(here)
+
+    def test_a_few_reached_test_files_make_a_small_test_run(self):
+        cmd = "npx vitest related --run src/a.ts > rel.log 2>&1"
+        self.assertEqual(size(cmd, cwd=self.dir), "small")  # a.test.ts, and b.test.ts through b.ts
+        self.assertEqual(self.kind(cmd), "test")
+
+    def test_more_than_twenty_reached_test_files_run_big_and_count_as_a_suite_for_nodes(self):
+        cmd = "npx vitest related --run src/shared.ts"
+        self.assertEqual(size(cmd, cwd=self.dir), "big")
+        self.assertEqual(self.kind(cmd), "suite")
+
+    def test_type_only_imports_are_not_followed(self):
+        for i in range(21):
+            self.write(f"src/t{i}.test.ts", "import type { a } from './a'\nexport type { b } from './b'\n")
+        self.assertEqual(size("npx vitest related --run src/a.ts", cwd=self.dir), "small")
+
+    def test_an_alias_to_one_index_file_does_not_reach_every_index_file(self):
+        self.write("src/constants/index.ts", "export const c = 1\n")
+        self.write("src/pages/x/index.ts", "export const x = 1\n")
+        self.write("src/uses.ts", "import { c } from '@constants/index'\n")
+        for i in range(21):
+            self.write(f"src/u{i}.test.ts", "import './uses'\n")
+        self.assertEqual(size("npx vitest related --run src/pages/x/index.ts", cwd=self.dir), "small")
+        self.assertEqual(size("npx vitest related --run src/constants/index.ts", cwd=self.dir), "big")
+
+    def test_a_list_it_cannot_read_stays_big(self):
+        for cmd in ["npx vitest related --run $F", "npx vitest related --run src/missing.ts",
+                    "npx vitest related --run vite.config.ts", "npx vitest related --run 'src/*.ts'"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(size(cmd, cwd=self.dir), "big")
+
+
 class ListedTest(unittest.TestCase):
     """`vitest run $(cat tests.txt)`, the pull request check: a short list of files runs as those files."""
 
