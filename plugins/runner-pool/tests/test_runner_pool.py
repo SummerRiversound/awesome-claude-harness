@@ -572,7 +572,7 @@ class RemoteTest(unittest.TestCase):
                     os.close(fd)
                 self.held = None
 
-    def run_here(self, cmd, host="node", nodes=None, busy=True):
+    def run_here(self, cmd, host="node", nodes=None, busy=True, **extra):
         """Runs the command as a session would. `busy` keeps every token here taken for its first three seconds, so a
         check looks for a node (a check takes a free token here first) and still runs here if no node takes it."""
         with open(self.conf, "w") as f:
@@ -587,7 +587,7 @@ class RemoteTest(unittest.TestCase):
         env = dict(BASE, HOME=self.home, RUNNER_POOL_DIR=os.path.join(self.tmp, "tokens"), RUNNER_POOL_NODES=self.conf,
                    PATH=f"{self.bin}:{os.environ['PATH']}",
                    RUNNER_POOL_REMOTE_SSH=self.ssh, RUNNER_POOL_TOKENS="3", RUNNER_POOL_BIG="2", RUNNER_POOL_SMALL_LANE="0",
-                   RUNNER_POOL_MEM_MIN="0", RUNNER_POOL_WAIT_MAX="30")
+                   RUNNER_POOL_MEM_MIN="0", RUNNER_POOL_WAIT_MAX="30", **extra)
         p = subprocess.run([RUN, cmd], cwd=self.repo, capture_output=True, text=True, env=env, timeout=120)
         out = os.path.join(self.repo, "out.txt")
         if not os.path.exists(out):
@@ -734,6 +734,16 @@ class RemoteTest(unittest.TestCase):
             self.assertGreaterEqual(r["waited"], 0)
             self.assertGreater(r["ran"], 0)
             self.assertIn("type-check", r["cmd"])
+
+    def test_a_check_that_queued_while_the_node_was_down_takes_it_once_it_is_back(self):
+        tokens = os.path.join(self.tmp, "tokens")
+        os.makedirs(tokens, exist_ok=True)
+        open(os.path.join(tokens, "remote-down-node"), "w").close()  # marked down a moment ago
+        held = [try_hold(os.path.join(tokens, f"tok{i}.lock")) for i in range(3)]  # and every token here is taken
+        threading.Timer(20, lambda: [os.close(fd) for fd in held]).start()
+        p, out = self.run_here("npm run type-check > out.txt 2>&1", busy=False, RUNNER_POOL_DOWN_FOR="2")
+        self.assertIn("running on node", p.stderr)
+        self.assertEqual(self.runs()[-1]["host"], "node")
 
     def test_a_down_node_is_not_dialled_again_right_away(self):
         self.run_here("npm run type-check > out.txt 2>&1", host="down")
