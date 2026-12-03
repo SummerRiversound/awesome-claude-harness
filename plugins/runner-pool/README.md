@@ -54,7 +54,9 @@ makes those commands share the cores instead.
    - What goes: whole checks that only read the tree (type check, full unit run, lint without
      fixes; `uv run pytest` and `uv run pyright` in a uv project). The working tree as it is,
      uncommitted edits included, goes over as a git snapshot; `npm ci` or `uv sync` runs there when
-     the lock file changed, once per repository (its worktrees share it); the output streams back
+     the lock file changed, once per repository (its worktrees share it), and each node slot keeps
+     the last three installed trees by manifest, so a branch on an earlier lock gets its tree (and the
+     type checker's incremental state inside it) back without a reinstall; the output streams back
      and the exit code is the check's. Ports this machine's Docker containers publish are forwarded
      to the same ports on the node, so a test that needs the local database reaches it there too.
    - Where it goes: a node first when the run log shows it quicker at that check than this machine,
