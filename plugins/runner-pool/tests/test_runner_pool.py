@@ -406,15 +406,30 @@ class RelatedSizeTest(unittest.TestCase):
         with open(path, "w") as f:
             f.write(text)
 
-    def kind(self, cmd):
+    def module(self):
         import importlib.machinery, importlib.util
         loader = importlib.machinery.SourceFileLoader("runner_pool_kind", RUN)
         rp = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(rp)
+        return rp
+
+    def kind(self, cmd):
+        rp = self.module()
         here = os.getcwd()
         os.chdir(self.dir)
         try:
             return rp.kind_of(cmd)
+        finally:
+            os.chdir(here)
+
+    def node_takes(self, cmd, kinds):
+        rp = self.module()
+        rp.DIR = self.dir  # no node is marked down or failed in a fresh directory
+        here = os.getcwd()
+        os.chdir(self.dir)
+        try:
+            plan = {"tried": set(), "lock": "package-lock.json", "cmd": cmd, "repo": "proj"}
+            return rp.usable(plan, {"host": "n", "checks": {"npm"}, "kinds": set(kinds.split(","))}) is None
         finally:
             os.chdir(here)
 
@@ -423,10 +438,19 @@ class RelatedSizeTest(unittest.TestCase):
         self.assertEqual(size(cmd, cwd=self.dir), "small")  # a.test.ts, and b.test.ts through b.ts
         self.assertEqual(self.kind(cmd), "test")
 
-    def test_more_than_twenty_reached_test_files_run_big_and_count_as_a_suite_for_nodes(self):
+    def test_more_than_twenty_reached_test_files_run_big_and_count_as_a_batch_for_nodes(self):
         cmd = "npx vitest related --run src/shared.ts"
         self.assertEqual(size(cmd, cwd=self.dir), "big")
-        self.assertEqual(self.kind(cmd), "suite")
+        self.assertEqual(self.kind(cmd), "batch")
+        self.assertEqual(self.kind("npx vitest run"), "suite")
+
+    def test_a_node_taking_batches_takes_a_wide_related_run_but_not_a_whole_suite(self):
+        self.assertTrue(self.node_takes("npx vitest related --run src/shared.ts", "check,batch"))
+        self.assertFalse(self.node_takes("npx vitest run", "check,batch"))
+
+    def test_a_node_set_to_take_suites_still_takes_batches(self):
+        self.assertTrue(self.node_takes("npx vitest related --run src/shared.ts", "check,suite"))
+        self.assertTrue(self.node_takes("npx vitest run", "check,suite"))
 
     def test_type_only_imports_are_not_followed(self):
         for i in range(21):

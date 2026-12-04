@@ -66,8 +66,11 @@ makes those commands share the cores instead.
    (`<ssh host> slots=N [workers=N]`, slots defaulting to a third of its cores).
    `runner-pool --remove-node <ssh host>` takes it off. Add `checks=npm` (or `checks=uv`) to keep one
    kind of project off a machine that runs it slowly or with tests that read local history, and
-   `kinds=check,lint` (of check, lint, test, suite) to send a machine only the kinds of check it is
-   quick at: one that is fast at type checks can still be several times slower per test file.
+   `kinds=check,lint` (of check, lint, test, batch, suite) to send a machine only the kinds of check
+   it is quick at: one that is fast at type checks can still be several times slower per test file.
+   `batch` is a `vitest related` run reaching more than 20 test files, which waits here like a whole
+   suite but takes a fraction of its time; `suite` covers it too, so `kinds=check,batch` sends such
+   runs to a machine while whole suites stay here.
    - What goes: whole checks that only read the tree (type check, full unit run, lint without
      fixes; `uv run pytest` and `uv run pyright` in a uv project). The working tree as it is,
      uncommitted edits included, goes over as a git snapshot; `npm ci` or `uv sync` runs there when
