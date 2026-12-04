@@ -1503,6 +1503,29 @@ def keep_deps(lock, install):
             f"fi; }}")
 
 
+def send_build_info(top, base, host, ssh, say):
+    """Replaces the slot's node_modules/.tmp with this worktree's, so tsc continues from this branch's build info
+    instead of the last branch the slot checked (measured on a portal type check: 86 s from its own, 141 s from
+    another branch's, 168 s from none). A failed send only costs that speed-up.
+    shortcut: only node_modules/.tmp, where Vite's TypeScript setup keeps tsc's build info; read tsBuildInfoFile
+    from the tsconfigs if a project keeps it elsewhere."""
+    tmp = os.path.join(top, "node_modules", ".tmp")
+    if not os.path.isdir(tmp):
+        return
+    tar = subprocess.Popen(["tar", "-C", os.path.dirname(tmp), "-cf", "-", ".tmp"], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, env=dict(os.environ, COPYFILE_DISABLE="1"))  # no macOS ._ files
+    unpack = f"mkdir -p {base}/node_modules && cd {base}/node_modules && rm -rf .tmp && tar -xf -"
+    try:
+        p = subprocess.run(ssh + [host, f"bash -lc {shlex.quote(unpack)}"], stdin=tar.stdout, capture_output=True,
+                           text=True, timeout=300)
+        ok = p.returncode == 0
+    except subprocess.TimeoutExpired:
+        ok = False
+    tar.stdout.close()
+    if tar.wait() != 0 or not ok:
+        say(f"could not send this worktree's build info to {host}; the check starts from the slot's own")
+
+
 def remote_exec(plan, fd, node, slot, label, t0):
     """Runs the check on the node and exits with its code. On a failure, returns why: the node is left out of
     this run, and the check takes another node or the tokens here."""
@@ -1546,6 +1569,7 @@ def remote_exec(plan, fd, node, slot, label, t0):
         if p.returncode != 0:
             open(setup_failed_path(plan, node), "w").close()
             return say(f"setup on {host} failed: {(p.stderr or p.stdout).strip()[-300:]}")
+        send_build_info(top, base, host, ssh, say)
         caps = " ".join(f"{k}={n}" for k in ("RUNNER_POOL_WORKERS", "VITEST_MAX_WORKERS", "VITEST_MAX_THREADS", "VITEST_MAX_FORKS"))
         if v:  # the probe runs on the node: whether vitest there sees an agent session is the node's to say
             caps += (f' RUNNER_POOL_PROGRESS="$HOME/{base}/.heavy-progress.json"'
