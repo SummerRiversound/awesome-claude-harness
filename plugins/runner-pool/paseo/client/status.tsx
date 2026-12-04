@@ -11,9 +11,10 @@ import { luminance, Segmented, type T, TipHost } from './kit'
 import { strings } from './strings'
 import { TABS } from './tabs'
 
-function useStatus() {
+/** The sidebar row alone refreshes every 15 s; the open screen every 5 s. */
+function useStatus(every = 5_000) {
   const load = useRpc(statusRpc)
-  return useQuery({ queryKey: ['runner-pool', 'status'], queryFn: () => load({}), refetchInterval: 5_000 })
+  return useQuery({ queryKey: ['runner-pool', 'status'], queryFn: () => load({}), refetchInterval: every })
 }
 
 export function StatusScreen({ theme, layout }: PluginScreenProps) {
@@ -60,7 +61,7 @@ export function StatusScreen({ theme, layout }: PluginScreenProps) {
 
 /** "6/9 · 2/3": slots in use here and on the nodes that answer; amber while runs wait. */
 export function StatusSidebarItem({ theme, currentScreen, openScreen }: PluginSidebarItemProps) {
-  const s = useStatus().data
+  const s = useStatus(15_000).data
   const c = theme.colors
   const waiting = s?.spans.filter(x => x.state === 'waiting').length ?? 0
   const up = s?.nodes.filter(n => !n.down) ?? []

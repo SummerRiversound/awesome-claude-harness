@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { toView } from '../server/status'
+import { loadStatus, toView } from '../server/status'
 import { statusView } from '../shared/status'
 import { situation } from '../shared/view'
 
@@ -29,4 +30,24 @@ test('status: no nodes configured is an empty list, not a missing node', () => {
   assert.deepEqual(v.nodes, [])
   assert.equal(v.spans.filter(s => s.state === 'running' && s.where !== 'local').length, 0)
   assert.notEqual(situation(v).key, 'nodeDown')
+})
+
+test('status reads a few seconds apart share one runner-pool --status run', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'runner-pool-status-'))
+  const before = process.env.RUNNER_POOL_BIN
+  process.env.RUNNER_POOL_BIN = join(dir, 'runner-pool')
+  writeFileSync(join(dir, 'status.json'), JSON.stringify({ ...STATUS, holders: [], waiting: [], nodes: [], runs_log: join(dir, 'runs.jsonl') }))
+  writeFileSync(process.env.RUNNER_POOL_BIN, `#!/bin/sh\necho x >> ${join(dir, 'calls')}\ncat ${join(dir, 'status.json')}\n`)
+  chmodSync(process.env.RUNNER_POOL_BIN, 0o755)
+  try {
+    const [a, b] = await Promise.all([loadStatus(), loadStatus()])
+    await loadStatus()
+    assert.equal(a.error, null)
+    assert.equal(b, a)
+    assert.equal(readFileSync(join(dir, 'calls'), 'utf8'), 'x\n')
+  } finally {
+    if (before == null) delete process.env.RUNNER_POOL_BIN
+    else process.env.RUNNER_POOL_BIN = before
+    rmSync(dir, { recursive: true })
+  }
 })

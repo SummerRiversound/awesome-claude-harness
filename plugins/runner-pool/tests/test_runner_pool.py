@@ -1789,3 +1789,28 @@ if [ "$1" = ci ]; then rm -rf node_modules; mkdir -p node_modules/.bin node_modu
         self.write("package-lock.json", '{"lockfileVersion": 3, "x": 2}', root=wt)
         self.npm("npm ci", cwd=wt)
         self.assertEqual(self.npm_calls(), ["ci", "ci"])
+
+
+class RunLogTest(unittest.TestCase):
+    """runs.jsonl keeps about a week, trimmed when a run is logged."""
+
+    def line(self, days_ago, cmd):
+        start = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - days_ago * 86400))
+        return json.dumps({"start": start, "host": "local", "cmd": cmd}) + "\n"
+
+    def logged(self, d):
+        subprocess.run([RUN, "true"], capture_output=True, cwd=d, env=dict(BASE, RUNNER_POOL_DIR=d))
+        with open(os.path.join(d, "runs.jsonl")) as f:
+            return [json.loads(l)["cmd"] for l in f]
+
+    def test_logging_a_run_drops_runs_older_than_a_week_once_the_log_holds_more_than_eight_days(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "runs.jsonl"), "w") as f:
+                f.writelines([self.line(9, "nine"), self.line(7.5, "seven and a half"), self.line(1, "one")])
+            self.assertEqual(self.logged(d), ["one", "true"])
+
+    def test_a_log_that_spans_under_eight_days_is_left_whole(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "runs.jsonl"), "w") as f:
+                f.writelines([self.line(7.5, "seven and a half"), self.line(1, "one")])
+            self.assertEqual(self.logged(d), ["seven and a half", "one", "true"])

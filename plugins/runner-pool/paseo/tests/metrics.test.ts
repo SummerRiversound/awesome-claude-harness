@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { nodeHosts, parseNodes, reconcile } from '../server/metrics'
+import { due, nodeHosts, parseNodes, reconcile } from '../server/metrics'
 import { columnsOf } from '../shared/metrics'
 
 test('the node file gives one host per line, in order, skipping comments, blanks, repeats and option-like words', () => {
@@ -37,4 +37,13 @@ test('a chart holds one column per reading of its range, at most ninety', () => 
   assert.equal(columnsOf('3m'), 36)
   assert.equal(columnsOf('15m'), 90)
   assert.equal(columnsOf('1h'), 90)
+})
+
+test('the sampler reads every tick while someone watched the charts in the last minute, else every 30 s', () => {
+  const now = 1_000_000
+  assert.equal(due(now, now - 5_000, now - 5_000), true) // watched
+  assert.equal(due(now, now - 59_000, now - 5_000), true)
+  assert.equal(due(now, now - 61_000, now - 5_000), false) // nobody looking: wait out the slow pace
+  assert.equal(due(now, now - 61_000, now - 30_000), true)
+  assert.equal(due(now, 0, 0), true) // first tick after start
 })

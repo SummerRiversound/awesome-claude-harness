@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { hourSummary, type LoggedRun, parseRuns, type StatusView } from '../shared/status'
 import { withEta } from '../shared/eta'
 import { toSpans } from '../shared/view'
-import { withProgress } from './progress'
+import { readTail, withProgress } from './progress'
 
 const CACHE = join(homedir(), '.claude', 'plugins', 'cache', 'awesome-claude-harness', 'runner-pool')
 
@@ -25,13 +25,8 @@ function statusJson(bin: string): Promise<Record<string, any>> {
     execFile(bin, ['--status', '--json'], { timeout: 20_000 }, (err, stdout) => (err ? reject(err) : resolve(JSON.parse(stdout)))))
 }
 
-/** The last ~200 KB of the run log: enough for the recent list and the last hour. */
-function tail(path: string): string {
-  if (!existsSync(path)) return ''
-  const size = statSync(path).size
-  const text = readFileSync(path, 'utf8')
-  return size > 200_000 ? text.slice(-200_000) : text
-}
+/** The last ~200 KB of the run log, read from its end: enough for the recent list and the last hour. */
+const tail = (path: string): string => readTail(path, 200_000)?.text ?? ''
 
 const empty = (error: string): StatusView =>
   ({ now: Date.now(), mac: null, nodes: [], spans: [], hour: hourSummary([], Date.now()), error })
@@ -53,7 +48,17 @@ export function toView(s: Record<string, any>, runs: LoggedRun[], now: number): 
   return { ...view, spans: withEta(view, runs) }
 }
 
-export async function loadStatus(): Promise<StatusView> {
+const FRESH_MS = 3_000
+let last: { at: number; view: Promise<StatusView> } | null = null
+
+/** The status, shared by every read within three seconds, so the sidebar, the screen and other windows cost one run. */
+export function loadStatus(): Promise<StatusView> {
+  const now = Date.now()
+  if (!last || now - last.at >= FRESH_MS) last = { at: now, view: readStatus() }
+  return last.view
+}
+
+async function readStatus(): Promise<StatusView> {
   const bin = runnerPoolPath()
   if (!bin) return empty('runner-pool is not installed')
   try {
