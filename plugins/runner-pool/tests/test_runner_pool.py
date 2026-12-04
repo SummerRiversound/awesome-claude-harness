@@ -422,14 +422,15 @@ class RelatedSizeTest(unittest.TestCase):
         finally:
             os.chdir(here)
 
-    def node_takes(self, cmd, kinds):
+    def node_takes(self, cmd, kinds, batch_max=None):
         rp = self.module()
         rp.DIR = self.dir  # no node is marked down or failed in a fresh directory
         here = os.getcwd()
         os.chdir(self.dir)
         try:
             plan = {"tried": set(), "lock": "package-lock.json", "cmd": cmd, "repo": "proj"}
-            return rp.usable(plan, {"host": "n", "checks": {"npm"}, "kinds": set(kinds.split(","))}) is None
+            return rp.usable(plan, {"host": "n", "checks": {"npm"}, "kinds": set(kinds.split(",")),
+                                    "batch_max": batch_max}) is None
         finally:
             os.chdir(here)
 
@@ -447,6 +448,12 @@ class RelatedSizeTest(unittest.TestCase):
     def test_a_node_taking_batches_takes_a_wide_related_run_but_not_a_whole_suite(self):
         self.assertTrue(self.node_takes("npx vitest related --run src/shared.ts", "check,batch"))
         self.assertFalse(self.node_takes("npx vitest run", "check,batch"))
+
+    def test_a_node_with_a_batch_cap_takes_only_batches_reaching_at_most_that_many_test_files(self):
+        cmd = "npx vitest related --run src/shared.ts"  # reaches 21 test files
+        self.assertTrue(self.node_takes(cmd, "check,batch", batch_max=21))
+        self.assertFalse(self.node_takes(cmd, "check,batch", batch_max=20))
+        self.assertTrue(self.node_takes("npm run type-check", "check,batch", batch_max=20))
 
     def test_a_node_set_to_take_suites_still_takes_batches(self):
         self.assertTrue(self.node_takes("npx vitest related --run src/shared.ts", "check,suite"))
