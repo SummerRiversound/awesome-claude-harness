@@ -44,9 +44,9 @@ Nodes, other machines reached by ssh, take whole checks that only read the tree 
 or related, tsc, eslint, uv run pytest / pyright, optionally after timeout N, nice or VAR=value; not with --fix, -u, --write,
 --coverage, --changed or a path of this machine; output
 redirections and a pipe into tail or head stay here). ~/.config/runner-pool/nodes lists them, one line each:
-<ssh host> [slots=N] [workers=N] [checks=npm,uv] [kinds=check,lint,test,suite] (slots default 2; checks=npm keeps Python
+<ssh host> [slots=N] [workers=N] [checks=npm,uv] [kinds=check,lint,test,batch,suite] (slots default 2; checks=npm keeps Python
 checks off a node that runs them slowly or differently; kinds= lists the kinds of check it takes: type checks, lint,
-narrowed tests, whole suites; all by default); --add-node writes it. A check takes a free slot on the
+narrowed tests, related runs reaching more than 20 test files, whole suites; all by default); --add-node writes it. A check takes a free slot on the
 node with the largest share of its slots free; one that fails to reach or set up a node tries the next,
 then the tokens here. The working tree as it is (uncommitted edits and new
 files, not ignored ones) goes over as a parentless git commit, npm ci (or uv sync) runs there when
@@ -1307,7 +1307,7 @@ def log_run(**rec):
 
 def nodes():
     """The nodes in the config, in its order: one line each, `<ssh host> [slots=N] [workers=N] [checks=npm,uv]
-    [kinds=check,lint,test,suite]`, # comments allowed. slots defaults to 2; workers to the node's cores - 1 split over
+    [kinds=check,lint,test,batch,suite]`, # comments allowed. slots defaults to 2; workers to the node's cores - 1 split over
     its slots; checks (which kinds of project it takes: npm, uv) to both; kinds (which kinds of check, as kind_of
     names them) to all."""
     try:
@@ -1451,7 +1451,9 @@ def usable(plan, node):
         return "tried"
     if ("uv" if plan["lock"] == "uv.lock" else "npm") not in node["checks"]:
         return f"{node['host']} takes only {','.join(sorted(node['checks']))} checks"
-    if node["kinds"] and kind_of(plan["cmd"]) not in node["kinds"]:
+    # suite in kinds still covers batch, which it meant before batch was a kind of its own
+    takes = node["kinds"] and node["kinds"] | ({"batch"} if "suite" in node["kinds"] else set())
+    if takes and kind_of(plan["cmd"]) not in takes:
         return f"{node['host']} takes only {','.join(sorted(node['kinds']))} checks"
     if node_down(node["host"]):
         return f"{node['host']} recently unreachable"
@@ -1465,8 +1467,10 @@ def kind_of(cmd):
     since a node can be several times slower at a suite than at a test file or two."""
     if re.search(r"\bgit\s+(?:-\S+\s+(?:\S+\s+)?)*(?:commit|push)\b", cmd):
         return "git"
-    if is_suite(cmd, BIG) or (related_tests(cmd, os.getcwd()) or 0) > LIST_MAX:
-        return "suite"  # a related run that reaches many test files weighs like one
+    if is_suite(cmd, BIG):
+        return "suite"
+    if (related_tests(cmd, os.getcwd()) or 0) > LIST_MAX:
+        return "batch"  # a related run reaching many test files: big here, yet a fraction of the suite
     if re.search(r"type-?check|\btsc\b|pyright|mypy", cmd):
         return "check"
     if re.search(r"\blint\b|eslint|prettier|ruff|markdownlint", cmd):
