@@ -1278,15 +1278,24 @@ SETUP_FOR = 1800  # seconds a repository whose install failed on the node runs h
 
 
 def log_run(**rec):
-    """One JSON line per run: where it ran, seconds waited and run, exit code, and why it stayed here."""
+    """One JSON line per run: where it ran, seconds waited and run, exit code, and why it stayed here. The log keeps
+    a week: once its first run is over eight days old, runs older than seven days are dropped (about once a day)."""
+    def started(line):
+        try:
+            return json.loads(line)["start"]
+        except (ValueError, KeyError, TypeError):
+            return ""  # a torn line sorts first and is dropped
+    ago = lambda days: time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - days * 86400))
     try:
-        if os.path.getsize(RUNS) > 2_000_000:
-            # shortcut: a run that appends during this trim can lose its line; use a lock if the log gets busier.
-            with open(RUNS) as f:
-                keep = f.readlines()[-5000:]
-            with open(RUNS + ".tmp", "w") as f:
-                f.writelines(keep)
-            os.replace(RUNS + ".tmp", RUNS)
+        with open(RUNS) as f:
+            first = f.readline()
+            if first and started(first) < ago(8):
+                week = ago(7)
+                # shortcut: a run that appends during this trim can lose its line; use a lock if the log gets busier.
+                keep = [line for line in f if started(line) >= week]
+                with open(RUNS + ".tmp", "w") as out:
+                    out.writelines(keep)
+                os.replace(RUNS + ".tmp", RUNS)
     except OSError:
         pass
     try:

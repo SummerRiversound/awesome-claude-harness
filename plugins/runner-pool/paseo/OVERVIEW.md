@@ -4,15 +4,15 @@ Shows how the Claude Code sessions on this machine share its CPU through the run
 
 ## How it works
 
-The daemon side samples this Mac and every node every five seconds and keeps an hour, whether or not the screen is open. Each node is read over its own kept-open ssh connection (about 50 ms a read), on its own, so a slow or unreachable node delays none of the others.
+The daemon side samples this Mac and every node every five seconds while the screen's charts are read, and every 30 seconds once nobody has read them for a minute. Each node is read over its own kept-open ssh connection (about 50 ms a read), on its own, so a slow or unreachable node delays none of the others.
 
-The daemon side runs `runner-pool --status --json` and reads the run log runner-pool keeps in `~/.cache/runner-pool/runs.jsonl`, every five seconds while the screen or the sidebar row is visible.
+The daemon side runs `runner-pool --status --json` and reads the run log runner-pool keeps in `~/.cache/runner-pool/runs.jsonl`, every five seconds while the screen is open and every 15 seconds for the sidebar row alone; reads within three seconds share one run.
 
 ## Setup
 
 Needs the runner-pool Claude Code plugin from awesome-claude-harness on the daemon machine (macOS or Linux).
 
-Nodes are the other computers runner-pool sends big checks to, any number of them: a desktop and two laptops can all be attached. They are listed in `~/.config/runner-pool/nodes` (`RUNNER_POOL_NODES` points elsewhere), one per line as `<ssh host> [slots=N] [workers=N]`; `runner-pool --add-node <ssh host>` adds one. The plugin reads that file again every five seconds, so a node added or removed shows without a restart.
+Nodes are the other computers runner-pool sends big checks to, any number of them: a desktop and two laptops can all be attached. They are listed in `~/.config/runner-pool/nodes` (`RUNNER_POOL_NODES` points elsewhere), one per line as `<ssh host> [slots=N] [workers=N]`; `runner-pool --add-node <ssh host>` adds one. The plugin reads that file again on each sample, so a node added or removed shows without a restart.
 
 ## What it shows
 

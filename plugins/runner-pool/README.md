@@ -90,7 +90,7 @@ makes those commands share the cores instead.
    - What stays here: commands that write files (`--fix`, `-u`, `--write`, coverage), commits and
      pushes, e2e runs, and everything when no node is free.
 7. Every run appends one line to `~/.cache/runner-pool/runs.jsonl`: where it ran, seconds waited and
-   run, exit code, and why it stayed here. `runner-pool --status --json` adds each node (host, slots,
+   run, exit code, and why it stayed here. The log keeps the last week. `runner-pool --status --json` adds each node (host, slots,
    its runs, down or not, load), the log's path, and for each running run the file its output is
    redirected to (`log`), for a dashboard. A vitest run started through `vitest`, `npx vitest` or `npm test` gets a
    silent reporter next to its own, added through a preload so the output and the npm script line stay as they were,

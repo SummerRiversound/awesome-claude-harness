@@ -10,14 +10,14 @@ const FRESH = 60_000
 
 export const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
 
-/** The last 64 KB of a run's output without colour codes, and the share of the file that is (1 when it is all of
- * it); null when the file is missing or over 200 MB. */
-export function readTail(path: string): { text: string; share: number } | null {
+/** The last 64 KB (or `bytes`) of a run's output without colour codes, and the share of the file that is (1 when it
+ * is all of it); null when the file is missing or over 200 MB. */
+export function readTail(path: string, bytes = TAIL): { text: string; share: number } | null {
   let fd: number | null = null
   try {
     const size = statSync(path).size
     if (size > MAX) return null
-    const len = Math.min(size, TAIL)
+    const len = Math.min(size, bytes)
     const buf = Buffer.alloc(len)
     fd = openSync(path, 'r')
     readSync(fd, buf, 0, len, size - len)

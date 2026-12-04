@@ -8,6 +8,11 @@ import { busyShare, dfLine, linuxMemory, macMemory, macThermal, procStat } from 
 const EVERY = EVERY_MS
 const KEEP = 720 // one hour at EVERY
 const SLOW_EVERY = 30_000 // disk and thermal change slowly
+const IDLE_EVERY = 30_000
+const WATCHED_FOR = 60_000
+
+/** Whether a tick samples: every tick while someone read the charts in the last minute, else every 30 s. */
+export const due = (now: number, readAt: number, sampledAt: number) => now - readAt < WATCHED_FOR || now - sampledAt >= IDLE_EVERY
 
 function run(cmd: string, args: string[], timeout = 5_000): Promise<string> {
   return new Promise((resolve, reject) =>
@@ -126,8 +131,8 @@ async function sampleNode(p: Probe, now: number) {
 }
 
 /**
- * Samples this machine and every configured node every five seconds, whether or not anyone is looking, and keeps an
- * hour. Each machine is read on its own, so a slow or unreachable node delays nobody else. The node file is read
+ * Samples this machine and every configured node every five seconds while someone reads the charts, every 30 s
+ * otherwise, and keeps the last 720 samples. Each machine is read on its own, so a slow or unreachable node delays nobody else. The node file is read
  * again on each tick, so an added node shows without a restart.
  */
 export function startSampler() {
@@ -138,8 +143,12 @@ export function startSampler() {
     p.busy = true
     void read(p, now).catch(() => {}).finally(() => { p.busy = false })
   }
+  let readAt = 0
+  let sampledAt = 0
   const tick = () => {
     const now = Date.now()
+    if (!due(now, readAt, sampledAt)) return
+    sampledAt = now
     nodes = reconcile(nodes, nodeHosts(), host => new Probe(host, host))
     sample(mac, now, sampleMac)
     for (const p of nodes.values()) sample(p, now, sampleNode)
@@ -148,6 +157,7 @@ export function startSampler() {
   const timer = setInterval(tick, EVERY)
   const read = ({ range }: { range: Range }): MetricsView => {
     const now = Date.now()
+    readAt = now
     return {
       now,
       machines: [mac, ...nodes.values()].map(p => ({ ...p.machine, history: downsample(p.history, now, RANGE_MS[range]) })),

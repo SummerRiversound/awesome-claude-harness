@@ -9,7 +9,7 @@ import { LOCK_FILE } from './processes'
 
 const DIR = process.env.RUNNER_POOL_DIR ?? join(homedir(), '.cache', 'runner-pool')
 
-/** The whole run log: runner-pool trims it to 5,000 lines, and the week range needs all of it. */
+/** The whole run log: runner-pool trims it to the last week, and the week range needs all of it. */
 export function readRuns({ range }: { range: RunsRange }): RunsView {
   const now = Date.now()
   const from = now - RUNS_RANGE[range].ms
