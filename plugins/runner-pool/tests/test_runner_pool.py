@@ -849,7 +849,7 @@ case "$1" in sync) [ -f "$HOME/fail-sync" ] && exit 1; mkdir -p .venv && echo sy
 """
 CHECK_JS = """const fs = require('fs');
 const read = f => fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : 'no';
-console.log(`cwd=${process.cwd()} a=${read('a.txt')} new=${read('new.txt')} gone=${read('gone.txt')}`);
+console.log(`cwd=${process.cwd()} a=${read('a.txt')} new=${read('new.txt')} gone=${read('gone.txt')} build=${read('node_modules/.tmp/build.txt')}`);
 process.exit(Number(read('code.txt')));
 """
 
@@ -990,6 +990,19 @@ class RemoteTest(unittest.TestCase):
             p, _ = self.run_here("uv run pytest > out.txt 2>&1")
             self.assertIn("running on node", p.stderr)
         self.assertEqual(self.synced(), 2)
+
+    def test_a_type_check_on_the_node_continues_from_the_build_info_kept_here(self):
+        build = os.path.join(self.repo, "node_modules", ".tmp", "build.txt")
+        os.makedirs(os.path.dirname(build))
+        with open(build, "w") as f:
+            f.write("here-1")  # tsc's build info for this worktree, which git does not carry
+        p, out = self.run_here("npm run type-check > out.txt 2>&1")
+        self.assertIn("running on node", p.stderr)
+        self.assertIn("build=here-1", out)
+        with open(build, "w") as f:
+            f.write("here-2")  # the slot's copy from the last run gives way to this worktree's
+        _, out = self.run_here("npm run type-check > out.txt 2>&1")
+        self.assertIn("build=here-2", out)
 
     def test_a_worktree_of_the_repository_reuses_its_environment_on_the_node(self):
         self.add_uv_lock()

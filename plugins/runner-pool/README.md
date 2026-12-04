@@ -73,7 +73,11 @@ makes those commands share the cores instead.
      uncommitted edits included, goes over as a git snapshot; `npm ci` or `uv sync` runs there when
      the lock file changed, once per repository (its worktrees share it), and each node slot keeps
      the last three installed trees by manifest, so a branch on an earlier lock gets its tree (and the
-     type checker's incremental state inside it) back without a reinstall; the output streams back
+     type checker's incremental state inside it) back without a reinstall. This worktree's
+     `node_modules/.tmp` (where tsc keeps its build info in a Vite TypeScript setup) replaces the
+     slot's before the check, so tsc continues from this branch, not from the last branch the slot
+     checked (a portal type check: 86 s from its own build info, 141 s from another branch's, 168 s
+     from none). The output streams back
      and the exit code is the check's. Ports this machine's Docker containers publish are forwarded
      to the same ports on the node, so a test that needs the local database reaches it there too.
    - Where it goes: free tokens here first. A check that has to wait here takes a slot on the node
