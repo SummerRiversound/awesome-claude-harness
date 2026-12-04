@@ -76,8 +76,9 @@ makes those commands share the cores instead.
      type checker's incremental state inside it) back without a reinstall. This worktree's
      `node_modules/.tmp` (where tsc keeps its build info in a Vite TypeScript setup) replaces the
      slot's before the check, so tsc continues from this branch, not from the last branch the slot
-     checked (a portal type check: 86 s from its own build info, 141 s from another branch's, 168 s
-     from none). The output streams back
+     checked. tsc on macOS writes its build info with lowercased paths, which tsc on Linux does not
+     match, so the node renames each path to its real case first (a portal type check on a Linux node:
+     143 s with the build info as macOS wrote it, 56 s with the paths renamed). The output streams back
      and the exit code is the check's. Ports this machine's Docker containers publish are forwarded
      to the same ports on the node, so a test that needs the local database reaches it there too.
    - Where it goes: free tokens here first. A check that has to wait here takes a slot on the node

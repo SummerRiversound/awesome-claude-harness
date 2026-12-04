@@ -1004,6 +1004,19 @@ class RemoteTest(unittest.TestCase):
         _, out = self.run_here("npm run type-check > out.txt 2>&1")
         self.assertIn("build=here-2", out)
 
+    def test_build_info_written_on_a_case_insensitive_disk_names_the_nodes_files_in_their_case(self):
+        with open(os.path.join(self.repo, "Upper.txt"), "w") as f:
+            f.write("x")
+        info = os.path.join(self.repo, "node_modules", ".tmp", "app.tsbuildinfo")
+        os.makedirs(os.path.dirname(info))
+        with open(info, "w") as f:  # tsc on macOS keys files by lowercased path
+            json.dump({"version": "5.8.3", "fileNames": ["../../upper.txt", "../../check.js", "../../gone.ts"]}, f)
+        p, _ = self.run_here("npm run type-check > out.txt 2>&1")
+        self.assertIn("running on node", p.stderr)
+        with open(os.path.join(self.home, ".cache", "runner-pool-remote", "proj", "slot0", "node_modules", ".tmp",
+                               "app.tsbuildinfo")) as f:
+            self.assertEqual(json.load(f)["fileNames"], ["../../Upper.txt", "../../check.js", "../../gone.ts"])
+
     def test_a_worktree_of_the_repository_reuses_its_environment_on_the_node(self):
         self.add_uv_lock()
         self.run_here("uv run pytest > out.txt 2>&1")

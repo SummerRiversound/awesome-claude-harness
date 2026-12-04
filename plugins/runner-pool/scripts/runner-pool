@@ -1503,10 +1503,28 @@ def keep_deps(lock, install):
             f"fi; }}")
 
 
+# tsc on a case-insensitive disk (macOS) keys its build info by lowercased path; tsc on Linux then finds none of the
+# files whose names have a capital and checks them again. Run on the node in node_modules: names each file in .tmp's
+# build info as the node's disk spells it, walking real directory listings so it also works on a case-insensitive node.
+BUILD_INFO_CASE = r"""
+const fs = require('fs'), path = require('path'), seen = new Map();
+const names = d => { if (!seen.has(d)) { const m = new Map(); try { for (const n of fs.readdirSync(d)) m.set(n.toLowerCase(), n); } catch {} seen.set(d, m); } return seen.get(d); };
+const real = abs => { let cur = path.parse(abs).root; for (const part of abs.slice(cur.length).split(path.sep).filter(Boolean)) {
+  const n = names(cur).get(part.toLowerCase()); if (n === undefined) return null; cur = path.join(cur, n); } return cur; };
+const dir = path.resolve('.tmp');
+for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.tsbuildinfo'))) {
+  const file = path.join(dir, f), info = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!Array.isArray(info.fileNames)) continue;
+  info.fileNames = info.fileNames.map(n => { const r = real(path.resolve(dir, n)); return r ? path.relative(dir, r).split(path.sep).join('/') : n; });
+  fs.writeFileSync(file, JSON.stringify(info));
+}
+"""
+
+
 def send_build_info(top, base, host, ssh, say):
     """Replaces the slot's node_modules/.tmp with this worktree's, so tsc continues from this branch's build info
-    instead of the last branch the slot checked (measured on a portal type check: 86 s from its own, 141 s from
-    another branch's, 168 s from none). A failed send only costs that speed-up.
+    instead of the last branch the slot checked (a portal type check on a Linux node: 143 s with build info as
+    macOS wrote it, 56 s with its paths renamed by BUILD_INFO_CASE). A failed send only costs that speed-up.
     shortcut: only node_modules/.tmp, where Vite's TypeScript setup keeps tsc's build info; read tsBuildInfoFile
     from the tsconfigs if a project keeps it elsewhere."""
     tmp = os.path.join(top, "node_modules", ".tmp")
@@ -1514,7 +1532,8 @@ def send_build_info(top, base, host, ssh, say):
         return
     tar = subprocess.Popen(["tar", "-C", os.path.dirname(tmp), "-cf", "-", ".tmp"], stdout=subprocess.PIPE,
                            stderr=subprocess.DEVNULL, env=dict(os.environ, COPYFILE_DISABLE="1"))  # no macOS ._ files
-    unpack = f"mkdir -p {base}/node_modules && cd {base}/node_modules && rm -rf .tmp && tar -xf -"
+    unpack = (f"mkdir -p {base}/node_modules && cd {base}/node_modules && rm -rf .tmp && tar -xf - && "
+              f"node -e {shlex.quote(BUILD_INFO_CASE)}")
     try:
         p = subprocess.run(ssh + [host, f"bash -lc {shlex.quote(unpack)}"], stdin=tar.stdout, capture_output=True,
                            text=True, timeout=300)
