@@ -968,6 +968,37 @@ class RemoteTest(unittest.TestCase):
         self.assertIn("a=again new=no", out)
         self.assertIn("running on node", p.stderr)
 
+    def node_git(self, *args):
+        slot = os.path.join(self.home, ".cache", "runner-pool-remote", "proj", "slot0")
+        p = subprocess.run(["git", "-C", slot, *args], capture_output=True, text=True)
+        return p.stdout.strip() if p.returncode == 0 else None
+
+    def add_origin(self, url):
+        git = lambda *a: subprocess.run(["git", "-C", self.repo, *a], check=True, capture_output=True)
+        git("remote", "add", "origin", url)
+        if os.path.isdir(url):
+            git("fetch", "-q", "origin")
+            git("remote", "set-head", "origin", "-a")
+        return subprocess.run(["git", "-C", self.repo, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+    def test_the_node_fetches_the_commit_origin_has_so_only_the_changes_since_go_over(self):
+        origin = os.path.join(self.tmp, "origin.git")
+        subprocess.run(["git", "clone", "-q", "--bare", self.repo, origin], check=True)
+        base = self.add_origin(origin)
+        p, out = self.run_here("npm run type-check > out.txt 2>&1")
+        self.assertIn("running on node", p.stderr)
+        self.assertIn("a=changed new=yes gone=no", out)
+        self.assertEqual(self.node_git("rev-parse", "refs/heavy/run^"), base)  # sent on top of what the node fetched
+        self.assertEqual(self.node_git("rev-parse", "refs/heavy/base"), base)
+
+    def test_a_node_that_cannot_fetch_from_origin_still_gets_the_whole_tree(self):
+        self.add_origin(os.path.join(self.tmp, "missing.git"))
+        subprocess.run(["git", "-C", self.repo, "update-ref", "refs/remotes/origin/HEAD", "HEAD"], check=True)
+        p, out = self.run_here("npm run type-check > out.txt 2>&1")
+        self.assertIn("running on node", p.stderr)
+        self.assertIn("a=changed new=yes gone=no", out)
+        self.assertIsNone(self.node_git("rev-parse", "-q", "--verify", "refs/heavy/run^"))  # no parent
+
     def test_a_timeout_or_variable_in_front_still_goes_to_the_node(self):
         p, out = self.run_here("CI=1 timeout 600 npm run type-check > out.txt 2>&1")
         self.assertIn("running on node", p.stderr)
