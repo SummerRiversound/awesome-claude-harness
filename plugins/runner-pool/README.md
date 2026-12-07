@@ -74,7 +74,10 @@ makes those commands share the cores instead.
    N test files here as well, since a related run can reach a third of the suite.
    - What goes: whole checks that only read the tree (type check, full unit run, lint without
      fixes; `uv run pytest` and `uv run pyright` in a uv project). The working tree as it is,
-     uncommitted edits included, goes over as a git snapshot; `npm ci` or `uv sync` runs there when
+     uncommitted edits included, goes over as a git snapshot on top of the newest commit under HEAD
+     that `origin` has. The node fetches that commit from `origin` over its own connection, so only
+     the changes since cross the link between the machines; a node that cannot fetch it (no access
+     to the repository, a fork-only remote) gets the whole tree. `npm ci` or `uv sync` runs there when
      the lock file changed, once per repository (its worktrees share it), and each node slot keeps
      the last three installed trees by manifest, so a branch on an earlier lock gets its tree (and the
      type checker's incremental state inside it) back without a reinstall. This worktree's

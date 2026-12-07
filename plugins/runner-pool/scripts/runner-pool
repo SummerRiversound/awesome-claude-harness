@@ -50,7 +50,9 @@ narrowed tests, related runs reaching more than 20 test files, whole suites; all
 only batches reaching at most N test files); --add-node writes it. A check takes a free slot on the
 node with the largest share of its slots free; one that fails to reach or set up a node tries the next,
 then the tokens here. The working tree as it is (uncommitted edits and new
-files, not ignored ones) goes over as a parentless git commit, npm ci (or uv sync) runs there when
+files, not ignored ones) goes over as a git commit on top of the newest commit under HEAD that origin has,
+which the node fetches from origin itself, so only the changes since cross the link (the whole tree when
+the node cannot fetch it); npm ci (or uv sync) runs there when
 package-lock.json (or uv.lock) changed, and the check runs with its output streamed back. Ports this
 machine's Docker containers publish are forwarded to the same ports there, so a test reaches the
 database it would reach here. A check takes free tokens here first; once it has to wait here, it takes a node
@@ -1352,9 +1354,20 @@ def git_out(*args, cwd=None, env=None):
     return p.stdout.strip() if p.returncode == 0 else None
 
 
-def snapshot(top):
+def origin_base(top):
+    """(commit, origin URL) for the newest commit under HEAD that origin has, or (None, None). The node fetches it
+    from origin over its own connection, so the snapshot sent on top of it carries only the changes since."""
+    url = git_out("remote", "get-url", "origin", cwd=top)
+    for ref in ("@{upstream}", "refs/remotes/origin/HEAD"):
+        base = url and git_out("merge-base", "HEAD", ref, cwd=top)
+        if base:
+            return base, url
+    return None, None
+
+
+def snapshot(top, parent=None):
     """A commit of the working tree as it is now: uncommitted edits, new files, deletions (not ignored files).
-    It has no parent, so the remote receives only the files, never the history."""
+    Its parent, when given, is a commit the remote already holds; without one the remote receives every file."""
     fd, idx = tempfile.mkstemp(prefix="heavy-index-")
     os.close(fd)
     try:
@@ -1366,7 +1379,8 @@ def snapshot(top):
         if git_out("add", "-A", cwd=top, env=env) is None:
             return None
         tree = git_out("write-tree", cwd=top, env=env)
-        return tree and git_out("commit-tree", tree, "-m", "runner-pool snapshot", cwd=top, env=env)
+        return tree and git_out("commit-tree", tree, *(["-p", parent] if parent else []), "-m", "runner-pool snapshot",
+                                cwd=top, env=env)
     finally:
         os.remove(idx)
 
@@ -1581,11 +1595,18 @@ def remote_exec(plan, fd, node, slot, label, t0):
         return subprocess.run(ssh + [host, f"bash -lc {shlex.quote(script)}"], capture_output=True, text=True, **kw)
 
     try:
-        p = remote(f"mkdir -p {base} && cd {base} && {{ [ -d .git ] || git init -q; }} && getconf _NPROCESSORS_ONLN", timeout=60)
+        parent, url = origin_base(top)
+        # The ref keeps the fetched commit advertised, so the push leaves out everything under it.
+        # A stalled https fetch gives up after 20 s under 1 KB/s; the call's own timeout bounds the rest.
+        fetch = (f"{{ {{ git cat-file -e {parent}^{{commit}} 2>/dev/null || GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 "
+                 f"-c http.lowSpeedTime=20 fetch -q --no-tags {shlex.quote(url)} {parent} >/dev/null 2>&1; }} && "
+                 f"git update-ref refs/heavy/base {parent} && echo has-base || true; }} && " if parent else "")
+        p = remote(f"mkdir -p {base} && cd {base} && {{ [ -d .git ] || git init -q; }} && {fetch}getconf _NPROCESSORS_ONLN",
+                   timeout=180)
         if p.returncode != 0:
             open(down_path(host), "w").close()
             return say(f"node {host} unreachable or not ready" + (f": {p.stderr.strip()[-200:]}" if p.stderr.strip() else ""))
-        sha = snapshot(top)
+        sha = snapshot(top, parent if "has-base" in p.stdout.split() else None)
         if not sha:
             return say("could not snapshot the working tree")
         n = node["workers"] or str(max(1, (int((p.stdout.split() or ["2"])[-1]) - 1) // node["slots"]))
