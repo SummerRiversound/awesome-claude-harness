@@ -512,7 +512,8 @@ class FolderSizeTest(unittest.TestCase):
         self.assertFalse(self.node_takes(cmd, "check,batch", batch_max=24))
 
     def test_folders_holding_half_the_tests_or_more_are_the_whole_suite(self):
-        for cmd in ["npx vitest run src", "uv run pytest -q tests/unit", "uv run pytest .", "npx vitest run"]:
+        for cmd in ["npx vitest run src", "uv run pytest -q tests/unit", "uv run pytest .", "npx vitest run",
+                    "npx vitest run $DIR", "npx vitest run 'src/pages/*'", "npx vitest run src/missing"]:
             with self.subTest(cmd=cmd):
                 self.assertEqual(size(cmd, cwd=self.dir), "big")
                 self.assertEqual(self.kind(cmd), "suite")
