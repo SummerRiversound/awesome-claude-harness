@@ -21,7 +21,8 @@ makes those commands share the cores instead.
 2. `runner-pool` takes tokens from one pool shared by every session (cores minus one). A whole
    suite or build takes 3; a run narrowed to a test file or test name (`vitest related <files>` counts as the
    test files whose imports reach those files: up to 20 is narrowed, more is big and goes to a node as a
-   suite; `jest --findRelatedTests` stays big; a test runner's `$(cat list)` counts as the files it names when the list holds at most 20 files
+   suite; a run pointed at folders counts the test files they hold the same way, and stays a whole suite when
+   they hold half the project's test files or more; `jest --findRelatedTests` stays big; a test runner's `$(cat list)` counts as the files it names when the list holds at most 20 files
    of this folder, and is then sent to a node like them) and a formatter or linter on named files (or on `$(cat list)` or
    `$(git diff --name-only ...)`) take 1, and so does a command whose tools it cannot name (one node script);
    a shell script is sized by what it runs. Git commands and package installs (`npm ci`, `pnpm install`) cost
@@ -68,10 +69,10 @@ makes those commands share the cores instead.
    kind of project off a machine that runs it slowly or with tests that read local history, and
    `kinds=check,lint` (of check, lint, test, batch, suite) to send a machine only the kinds of check
    it is quick at: one that is fast at type checks can still be several times slower per test file.
-   `batch` is a `vitest related` run reaching more than 20 test files, which waits here like a whole
+   `batch` is a `vitest related` run or a folder run reaching more than 20 test files, which waits here like a whole
    suite but takes a fraction of its time; `suite` covers it too, so `kinds=check,batch` sends such
    runs to a machine while whole suites stay here. `batch_max=N` keeps a batch that reaches more than
-   N test files here as well, since a related run can reach a third of the suite.
+   N test files here as well, since a related or folder run can reach a third of the suite.
    - What goes: whole checks that only read the tree (type check, full unit run, lint without
      fixes; `uv run pytest` and `uv run pyright` in a uv project). The working tree as it is,
      uncommitted edits included, goes over as a git snapshot on top of the newest commit under HEAD

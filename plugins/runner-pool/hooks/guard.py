@@ -357,7 +357,7 @@ def deny(seg):
         "instead of `&`). "
         f"A script file that runs them goes through it whole: `{run} bash <file> <args>`. "
         "A whole suite or build takes 3 tokens and 3 workers; a run narrowed to files or a "
-        "name filter (-t, -k, a test file path, file::test) takes 1, and one test file, a commit, a push, "
+        "name filter (-t, -k, a test file path, file::test, a folder of at most 20 test files) takes 1, and one test file, a commit, a push, "
         "a linter and npm ci do not queue, so narrow it when that is all you need. "
         "It may wait for tokens before it starts, so give the Bash call timeout 7200000; for a whole suite or "
         "build, also set run_in_background and keep working until it reports back. "

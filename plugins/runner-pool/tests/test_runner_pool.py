@@ -480,6 +480,48 @@ class RelatedSizeTest(unittest.TestCase):
                 self.assertEqual(size(cmd, cwd=self.dir), "big")
 
 
+class FolderSizeTest(unittest.TestCase):
+    """A test run pointed at folders is sized by the test files they hold; folders holding half the project's tests
+    or more are still the whole suite."""
+    write, module, kind, node_takes = RelatedSizeTest.write, RelatedSizeTest.module, RelatedSizeTest.kind, \
+        RelatedSizeTest.node_takes
+
+    def setUp(self):
+        RelatedSizeTest.setUp(self)  # src/ holds 23 test files
+        for i in range(3):
+            self.write(f"src/pages/notebooks/n{i}.test.tsx", "\n")
+        for i in range(25):
+            self.write(f"src/pages/wide/w{i}.test.tsx", "\n")
+        self.write("pyproject.toml", "[project]\n")
+        for i in range(2):
+            self.write(f"tests/unit/cores/test_c{i}.py", "\n")
+        for i in range(30):
+            self.write(f"tests/unit/test_u{i}.py", "\n")
+
+    def test_a_folder_with_a_few_test_files_makes_a_small_test_run(self):
+        for cmd in ["npx vitest run src/pages/notebooks", "uv run pytest -q -p no:testmon tests/unit/cores"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(size(cmd, cwd=self.dir), "small")
+                self.assertEqual(self.kind(cmd), "test")
+
+    def test_a_folder_with_many_test_files_runs_big_and_counts_as_a_batch_for_nodes(self):
+        cmd = "npx vitest run src/pages/wide > out.log 2>&1"
+        self.assertEqual(size(cmd, cwd=self.dir), "big")
+        self.assertEqual(self.kind(cmd), "batch")
+        self.assertTrue(self.node_takes(cmd, "check,batch", batch_max=25))
+        self.assertFalse(self.node_takes(cmd, "check,batch", batch_max=24))
+
+    def test_folders_holding_half_the_tests_or_more_are_the_whole_suite(self):
+        for cmd in ["npx vitest run src", "uv run pytest -q tests/unit", "uv run pytest .", "npx vitest run",
+                    "npx vitest run $DIR", "npx vitest run 'src/pages/*'", "npx vitest run src/missing"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(size(cmd, cwd=self.dir), "big")
+                self.assertEqual(self.kind(cmd), "suite")
+
+    def test_a_name_filter_still_makes_a_folder_run_small(self):
+        self.assertEqual(size("uv run pytest tests/unit -k login", cwd=self.dir), "small")
+
+
 class ListedTest(unittest.TestCase):
     """`vitest run $(cat tests.txt)`, the pull request check: a short list of files runs as those files."""
 

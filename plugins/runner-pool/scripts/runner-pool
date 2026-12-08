@@ -46,7 +46,7 @@ or related, tsc, eslint, uv run pytest / pyright, optionally after timeout N, ni
 redirections and a pipe into tail or head stay here). ~/.config/runner-pool/nodes lists them, one line each:
 <ssh host> [slots=N] [workers=N] [checks=npm,uv] [kinds=check,lint,test,batch,suite] [batch_max=N] (slots default 2; checks=npm keeps Python
 checks off a node that runs them slowly or differently; kinds= lists the kinds of check it takes: type checks, lint,
-narrowed tests, related runs reaching more than 20 test files, whole suites; all by default; batch_max=N takes
+narrowed tests, related or folder runs reaching more than 20 test files, whole suites; all by default; batch_max=N takes
 only batches reaching at most N test files); --add-node writes it. A check takes a free slot on the
 node with the largest share of its slots free; one that fails to reach or set up a node tries the next,
 then the tokens here. The working tree as it is (uncommitted edits and new
@@ -288,6 +288,64 @@ def related_tests(label, cwd):
     return conf and count_related(os.path.realpath(os.path.dirname(conf)), paths)
 
 
+PY_TEST_FILE = re.compile(r"(?:^|/)(?:test_[^/]*|[^/]*_test)\.py$")
+PY_ROOTS = ["pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini"]
+
+
+def count_tests(paths, pattern):
+    """Test files under the given files and folders, or None past 50000 files (too many to read for a guess)."""
+    n, seen = 0, 0
+    for p in paths:
+        if os.path.isfile(p):
+            n += 1
+            continue
+        for d, dirs, names in os.walk(p):
+            dirs[:] = [x for x in dirs if x not in ("node_modules", "dist", "build", "coverage") and not x.startswith(".")]
+            seen += len(names)
+            if seen > 50000:
+                return None
+            n += sum(1 for f in names if pattern.search(os.path.join(d, f)))
+    return n
+
+
+@functools.lru_cache(maxsize=None)
+def folder_tests(seg, cwd):
+    """How many test files the folders a test runner is pointed at hold (named files count one each), or None when
+    it names no folder, names a path it cannot read (a variable, a glob), or the folders hold half the project's test
+    files or more: that is the whole suite."""
+    m = RUNNER.search(seg)
+    try:
+        args = [a for a in shlex.split(seg[m.end():]) if not a.startswith("-")] if m else []
+    except ValueError:
+        return None
+    if any(re.search(r"[$`*?{]", a) for a in args):
+        return None
+    paths = [os.path.realpath(os.path.join(cwd, a)) for a in args if os.path.exists(os.path.join(cwd, a))]
+    if not any(os.path.isdir(p) for p in paths):
+        return None
+    py = "pytest" in m[0]
+    pattern = PY_TEST_FILE if py else TEST_FILE
+    root = find_up(cwd, PY_ROOTS if py else VITE_CONFIGS + ["package.json"])
+    reached = count_tests(paths, pattern)
+    whole = root and count_tests([os.path.dirname(root)], pattern)
+    return reached if reached is not None and whole and reached * 2 < whole else None
+
+
+def runner_segments(label):
+    """The command's steps as need_of and is_suite read them: redirects and option values that name no test gone."""
+    label = CHANGED.sub(" changed-files.list ", label)
+    return [NOT_FILTER.sub(" ", re.sub(r"\d?>>?&?\s*\S+", "", x)) for x in pieces(label)]
+
+
+def tests_reached(label, cwd):
+    """Test files a run reaches through `vitest related` or the folders it names, or None when neither says."""
+    n = related_tests(label, cwd)
+    if n is not None:
+        return n
+    counts = [c for x in runner_segments(label) if RUNNER.search(x) for c in [folder_tests(x, cwd)] if c is not None]
+    return max(counts) if counts else None
+
+
 def count_related(root, targets):
     files = []
     for d, dirs, names in os.walk(root):
@@ -381,7 +439,12 @@ def need_of(label):
             n = related_tests(seg, cwd) if RELATED.search(seg) else None
             if n is not None:
                 return n <= LIST_MAX
-            return bool(FILTER.search(seg)) and not RELATED.search(seg)
+            if RELATED.search(seg):
+                return False
+            if FILTER.search(seg):
+                return True
+            n = folder_tests(seg, cwd)
+            return n is not None and n <= LIST_MAX
         return bool(SINGLE.search(seg)) and not re.search(r"\b(?:npm|pnpm|yarn|bun)\b", seg)
 
     return 1 if all(small(x) for x in segs) else BIG
@@ -851,9 +914,8 @@ def is_suite(label, need):
     runner is big for other reasons (several files, a compound command) and is not a whole suite."""
     if need <= 1:
         return False
-    label = CHANGED.sub(" changed-files.list ", label)
-    segs = [NOT_FILTER.sub(" ", re.sub(r"\d?>>?&?\s*\S+", "", x)) for x in pieces(label)]
-    return any(RUNNER.search(x) and not FILTER.search(x) and not RELATED.search(x) and runs_a_tool(x) for x in segs)
+    return any(RUNNER.search(x) and not FILTER.search(x) and not RELATED.search(x) and runs_a_tool(x)
+               and folder_tests(x, os.getcwd()) is None for x in runner_segments(label))
 
 
 def suite_path(i):
@@ -1472,7 +1534,7 @@ def usable(plan, node):
     kind = kind_of(plan["cmd"])
     if takes and kind not in takes:
         return f"{node['host']} takes only {','.join(sorted(node['kinds']))} checks"
-    reached = (related_tests(plan["cmd"], os.getcwd()) or 0) if kind == "batch" and node.get("batch_max") else 0
+    reached = (tests_reached(plan["cmd"], os.getcwd()) or 0) if kind == "batch" and node.get("batch_max") else 0
     if reached > (node.get("batch_max") or 0):
         return f"{node['host']} takes batches of at most {node['batch_max']} test files, this one reaches {reached}"
     if node_down(node["host"]):
@@ -1489,8 +1551,8 @@ def kind_of(cmd):
         return "git"
     if is_suite(cmd, BIG):
         return "suite"
-    if (related_tests(cmd, os.getcwd()) or 0) > LIST_MAX:
-        return "batch"  # a related run reaching many test files: big here, yet a fraction of the suite
+    if (tests_reached(cmd, os.getcwd()) or 0) > LIST_MAX:
+        return "batch"  # a related or folder run reaching many test files: big here, yet a fraction of the suite
     if re.search(r"type-?check|\btsc\b|pyright|mypy", cmd):
         return "check"
     if re.search(r"\blint\b|eslint|prettier|ruff|markdownlint", cmd):
