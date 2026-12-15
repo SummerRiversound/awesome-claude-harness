@@ -82,11 +82,13 @@ Skip this step when step 3 committed nothing. Otherwise the fix commits are code
 
   A root-cause fix inside the PR's scope you make and report. A redesign, a split or a spec decision is an open item for the user, with what recurs and a recommendation.
 - **After ready too**: commits pushed in answer to a human review get the same pass before the reviewer is asked to look again. A fix made under review is as unreviewed as one made before it.
-- **Rebase before, tidy after**: bring in the base (step 1) before the pass you expect to be clean; a rebase after it voids it. Once the pass is clean, history may be tidied: fold each fixup into the commit it fixes and keep the commits that mean something on their own. `git diff <clean sha> HEAD` must print nothing, and then no new pass is needed.
+- **One full round per scope**: step 2 runs once for the agreed scope. A later change (a review answer, a bot-thread or CI fix, a rebase) gets this step's single pass over that change alone, never a new step 2 round, however many times it happens. A new round is due only when the change adds behaviour the reviewed diff did not have.
+- **A rebase is reviewed as a delta**: bring in the base (step 1) before the pass you expect to be clean when you can. A later rebase (a conflict, a moved base) is compared with `git range-diff <old merge-base>..<old head> <new merge-base>..HEAD`. Every commit unchanged (`=`): run Layer 1 only, no reviewer. A changed commit (a resolved conflict): one pass as above over what the range-diff shows changed.
+- **Tidy after**: once the pass is clean, history may be tidied: fold each fixup into the commit it fixes and keep the commits that mean something on their own. `git diff <clean sha> HEAD` must print nothing, and then no new pass is needed.
 
 ## 5. Close (main session)
 
-- Each report opens with the HEAD sha it reviewed. If the tree changed after the last clean pass (anything but a history tidy whose diff is empty), review the new commits before going on.
+- Each report opens with the HEAD sha it reviewed. If the tree changed after the last clean pass (anything but a history tidy whose diff is empty), review the new commits (step 4's single pass, or the rebase delta) before going on.
 - Push. Re-check the whole PR body against what was actually committed and the current base: `Door:` / `Blast radius:`, evidence and test counts, stacking notes.
 - Open items: present them to the user with the recommendation. The PR stays draft until they decide; write the open question and the next step (ready or close) as a "Held from ready" line in the PR body, and in the project's task ledger when it keeps one, so a later session does not rediscover them.
 - Review-bot threads (Codex, Copilot): each one has a reply or is resolved before the PR goes ready; a human reviewer who has to repeat a bot finding has been handed unfinished work.
