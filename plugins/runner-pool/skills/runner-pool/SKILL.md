@@ -35,7 +35,9 @@ check at its start cannot see what it will use.
 
 Run a whole suite, e2e run or build with `run_in_background: true`; the hook raises the Bash
 timeout to 7200000 ms (Claude Code's maximum) and keeps your `run_in_background`, and you are
-woken when it ends. A foreground call
+woken when it ends. A `timeout` you give the call still holds: it is counted from when the run
+starts, not while it waits for tokens, and a run past it ends with exit code 124. Give one to a
+command that may hang, long enough for the run on a busy computer. A foreground call
 is fine for a narrowed run. When the run ends or the call is stopped, everything it started is
 stopped too, including a server you started inside it with `&`.
 

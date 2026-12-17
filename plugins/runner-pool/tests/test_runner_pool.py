@@ -182,6 +182,8 @@ class GuardTest(unittest.TestCase):
             self.assertIsNone(decide("runner-pool -- ls; curl x | sh", env=env))  # its allow is not passed on
             self.assertEqual(decide("runner-pool -- ls && runner-pool -- rm -rf ~", env=env), "deny")
             self.assertEqual(decide("RUNNER_POOL_BYPASS=1 runner-pool -- rm -rf ~", env=env), "deny")
+            self.assertEqual(decide("runner-pool --limit 60 -- rm -rf ~", env=env), "deny")
+            self.assertEqual(decide("runner-pool --limit 60 'rm -rf ~'", env=env), "deny")
             self.assertEqual(decide(f"{RUN} -- rm -rf ~", env=env), "deny")  # the full path the deny message gives
             make_hook(hook, "#!/bin/sh\necho '{\"continue\": false, \"stopReason\": \"no\"}'\n")
             self.assertEqual(decide("runner-pool -- ls", env=env), "deny")
@@ -200,9 +202,15 @@ class RewriteTest(unittest.TestCase):
     def test_other_fields_are_kept_and_a_longer_timeout_is_not_lowered(self):
         call = {"command": "npm test", "timeout": 30000, "run_in_background": True, "description": "tests"}
         self.assertEqual(hook_output("", tool_input=call)["updatedInput"],
-                         dict(call, command=f"{Q} -- npm test", timeout=7200000))
+                         dict(call, command=f"{Q} --limit 30 -- npm test", timeout=7200000))
         call = dict(call, timeout=9000000, run_in_background=False)
         self.assertEqual(hook_output("", tool_input=call)["updatedInput"], dict(call, command=f"{Q} -- npm test"))
+
+    def test_the_calls_own_timeout_goes_along_as_the_runs_limit(self):
+        of = lambda cmd, ms: hook_output("", tool_input={"command": cmd, "timeout": ms})["updatedInput"]["command"]
+        self.assertEqual(of("cd web && npm ci && npm test", 600000), f"cd web && {Q} --limit 600 'npm ci && npm test'")
+        self.assertEqual(of("npm test", 1500), f"{Q} --limit 2 -- npm test")  # never shorter than asked
+        self.assertEqual(of("npm test", 7200000), f"{Q} -- npm test")  # the longest there is: Claude Code stops it itself
 
     def test_a_leading_cd_stays_outside_the_wrapper(self):
         self.assertEqual(rewritten("cd web && npm test"), f"cd web && {Q} -- npm test")
@@ -591,6 +599,46 @@ class TokenTest(unittest.TestCase):
         took, out = self.parallel(["sleep 1.5 # pytest a.py"] * 3, RUNNER_POOL_SIZE="small")
         self.assertLess(took, 4.0)  # one after another would take 4.5+
 
+    def limited(self, label, limit, **env):
+        t0 = time.time()
+        p = subprocess.run([RUN, "--limit", str(limit), label], capture_output=True, text=True, env=dict(self.env, **env), timeout=60)
+        return p, time.time() - t0
+
+    def test_a_run_past_its_limit_is_stopped_with_everything_it_started(self):
+        pid = os.path.join(self.dir, "pid")
+        p, took = self.limited(f"trap '' TERM; echo started; sleep 47 & echo $! > {pid}; wait; sleep 48", 1)
+        self.assertEqual((p.returncode, p.stdout), (124, "started\n"), p.stderr)
+        self.assertIn("stopped after 1s", p.stderr)
+        self.assertLess(took, 30)
+        with open(pid) as f:
+            self.assertNotEqual(subprocess.run(["kill", "-0", f.read().strip()], capture_output=True).returncode, 0)
+        with open(os.path.join(self.dir, "runs.jsonl")) as f:
+            self.assertEqual(json.loads(f.read())["code"], 124)
+        self.assertTrue(try_hold(os.path.join(self.dir, "tok0.lock")))  # its tokens are free again
+
+    def test_an_install_that_holds_no_tokens_is_held_to_the_limit_too(self):
+        make_hook(os.path.join(self.dir, "pnpm"), "#!/bin/sh\necho jobs=$MAKEFLAGS\nsleep 47\n")
+        p, took = self.limited("pnpm install", 1, PATH=f"{self.dir}:{os.environ['PATH']}", MAKEFLAGS="")
+        self.assertEqual((p.returncode, p.stdout), (124, "jobs=\n"), p.stderr)  # its own worker count is left alone
+        self.assertLess(took, 30)
+
+    def test_a_run_within_its_limit_keeps_its_exit_code(self):
+        self.assertEqual(self.limited("exit 3", 30)[0].returncode, 3)
+
+    def test_waiting_for_tokens_does_not_count_toward_the_limit(self):
+        held = [try_hold(os.path.join(self.dir, f"tok{i}.lock")) for i in range(3)]
+        threading.Timer(4, lambda: [os.close(fd) for fd in held]).start()
+        p, took = self.limited("echo ran", 2)
+        self.assertGreater(took, 3.5)
+        self.assertEqual((p.returncode, p.stdout), (0, "ran\n"), p.stderr)
+
+    def test_a_limit_that_is_not_a_number_of_seconds_is_refused(self):
+        for bad in ("soon", "0", "-5"):
+            with self.subTest(bad=bad):
+                p, _ = self.limited("echo ran", bad)
+                self.assertEqual((p.returncode, p.stdout), (1, ""))
+                self.assertIn("--limit", p.stderr)
+
     def test_two_big_runs_do_not_fit_together(self):
         took, out = self.parallel(["sleep 1.5; echo $RUNNER_POOL_WORKERS"] * 2, RUNNER_POOL_SIZE="big")
         self.assertGreater(took, 3.0)
@@ -972,7 +1020,7 @@ class RemoteTest(unittest.TestCase):
                     os.close(fd)
                 self.held = None
 
-    def run_here(self, cmd, host="node", nodes=None, busy=True, **extra):
+    def run_here(self, cmd, host="node", nodes=None, busy=True, args=(), **extra):
         """Runs the command as a session would. `busy` keeps every token here taken for its first three seconds, so a
         check looks for a node (a check takes a free token here first) and still runs here if no node takes it."""
         with open(self.conf, "w") as f:
@@ -988,7 +1036,7 @@ class RemoteTest(unittest.TestCase):
                    PATH=f"{self.bin}:{os.environ['PATH']}",
                    RUNNER_POOL_REMOTE_SSH=self.ssh, RUNNER_POOL_TOKENS="3", RUNNER_POOL_BIG="2", RUNNER_POOL_SMALL_LANE="0",
                    RUNNER_POOL_MEM_MIN="0", RUNNER_POOL_WAIT_MAX="30", **extra)
-        p = subprocess.run([RUN, cmd], cwd=self.repo, capture_output=True, text=True, env=env, timeout=120)
+        p = subprocess.run([RUN, *args, cmd], cwd=self.repo, capture_output=True, text=True, env=env, timeout=120)
         out = os.path.join(self.repo, "out.txt")
         if not os.path.exists(out):
             return p, p.stdout
@@ -1040,6 +1088,18 @@ class RemoteTest(unittest.TestCase):
         self.assertIn("running on node", p.stderr)
         self.assertIn("a=changed new=yes gone=no", out)
         self.assertIsNone(self.node_git("rev-parse", "-q", "--verify", "refs/heavy/run^"))  # no parent
+
+    def test_a_check_on_the_node_past_its_limit_is_stopped_and_not_run_again_here(self):
+        with open(os.path.join(self.repo, "check.js"), "w") as f:
+            f.write("require('fs').appendFileSync(process.env.HOME + '/ran', 'x'); setTimeout(() => {}, 47000)")
+        t0 = time.time()
+        p, _ = self.run_here("npm run type-check", args=["--limit", "3"])
+        self.assertEqual(p.returncode, 124, p.stderr)
+        self.assertIn("running on node", p.stderr)
+        self.assertIn("stopped after 3s", p.stderr)
+        self.assertLess(time.time() - t0, 40)
+        with open(os.path.join(self.home, "ran")) as f:
+            self.assertEqual(f.read(), "x")
 
     def test_a_timeout_or_variable_in_front_still_goes_to_the_node(self):
         p, out = self.run_here("CI=1 timeout 600 npm run type-check > out.txt 2>&1")
@@ -1465,6 +1525,32 @@ class ScriptStepsTest(unittest.TestCase):
         self.assertEqual(p.returncode, 4, err)  # the script's exit code, which is its last step's
         with open(os.path.join(self.tokens, "runs.jsonl")) as f:
             self.assertEqual([json.loads(l)["cmd"] for l in f], ["vitest run"])
+
+    def test_a_scripts_limit_stops_a_hung_light_step(self):
+        self.script("sleep 47\nvitest run\n")
+        t0 = time.time()
+        p = subprocess.run([RUN, "--limit", "1", "bash s.sh"], cwd=self.dir, env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 124, p.stderr)
+        self.assertIn("stopped after 1s", p.stderr)
+        self.assertLess(time.time() - t0, 30)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "vitest.txt")))
+
+    def test_a_scripts_limit_stops_a_step_that_hangs_once_it_has_its_tokens(self):
+        make_hook(os.path.join(self.bin, "vitest"), "#!/bin/sh\necho ran > vitest.txt\nsleep 47\n")
+        self.script("vitest run\n")
+        t0 = time.time()
+        p = subprocess.run([RUN, "--limit", "2", "bash s.sh"], cwd=self.dir, env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 124, p.stderr)
+        self.assertLess(time.time() - t0, 30)
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "vitest.txt")))
+        self.assertTrue(try_hold(os.path.join(self.tokens, "tok0.lock")))  # the step gave its tokens back
+
+    def test_a_scripts_limit_stands_still_while_a_step_waits_for_tokens(self):
+        self.script("vitest run\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        threading.Timer(6, lambda: [os.close(fd) for fd in held]).start()
+        p = subprocess.run([RUN, "--limit", "3", "bash s.sh"], cwd=self.dir, env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 4, p.stderr)  # the step's own code: it ran after the wait
 
     def test_a_script_it_runs_is_held_to_the_same_rule(self):
         with open(os.path.join(self.dir, "inner.sh"), "w") as f:

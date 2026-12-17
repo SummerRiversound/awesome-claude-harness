@@ -3,6 +3,7 @@
 
   runner-pool -- uv run pytest tests/    argv, run directly
   runner-pool 'npm test && npm run lint' one shell string, run with bash -c
+  runner-pool --limit 600 -- <command>   stop the run 600 s after it starts (exit code 124); waiting for tokens does not count
   runner-pool --status                   tokens, who holds them, who waits, load, free memory
   runner-pool --status --json            the same as one JSON object
   runner-pool --health [--json]          tokens in use, queue length and longest wait, last hour's waits, node use
@@ -583,10 +584,65 @@ def step_dir():
     return d
 
 
+LIMIT = {"s": None}  # seconds the run may take once it starts (--limit)
+
+
+def say_stopped():
+    print(f"[runner-pool] stopped after {LIMIT['s']}s: the timeout this call asked for, counted from when the run started, "
+          "not while it waited for tokens. Find what hung, narrow the run, or give the call a longer timeout.",
+          file=sys.stderr, flush=True)
+
+
+# A script's steps each queue on their own, so one that waits leaves a note here and the script's limit stands still.
+WAITS = os.environ.get("RUNNER_POOL_WAITS", "")
+
+
+def note_wait(waiting):
+    if not WAITS:
+        return
+    path = os.path.join(WAITS, str(os.getpid()))
+    if waiting:
+        try:
+            open(path, "w").close()
+        except OSError:
+            pass  # the script that kept the folder is gone
+    else:
+        remove_quietly(path)
+
+
+def someone_waits(folder):
+    for pid in os.listdir(folder):
+        try:
+            os.kill(int(pid), 0)
+            return True
+        except (ProcessLookupError, PermissionError):
+            continue  # stopped while it waited; the number may be another user's process by now
+    return False
+
+
+def wait_steps(child, waits):
+    """The script's exit code, or None once it ran for its limit, the time its steps waited left out."""
+    left, last = LIMIT["s"], time.time()
+    while True:
+        try:
+            return child.wait(timeout=min(1, max(left, 0.1)))
+        except subprocess.TimeoutExpired:
+            now = time.time()
+            if not someone_waits(waits):
+                left -= now - last
+            last = now
+            if left <= 0:
+                return None
+
+
 def run_steps(label):
     """Runs the script without tokens, its STEP_TOOLS calls going through this wrapper one by one."""
     d = step_dir()
     env = dict(os.environ, PATH=d + os.pathsep + os.environ.get("PATH", ""), RUNNER_POOL_STEP_DIR=d)
+    waits = None
+    if LIMIT["s"]:
+        waits = env["RUNNER_POOL_WAITS"] = tempfile.mkdtemp(prefix="waits-", dir=DIR)
+        atexit.register(shutil.rmtree, waits, ignore_errors=True)
     print("[runner-pool] each heavy step of this command queues on its own", file=sys.stderr, flush=True)
     child = subprocess.Popen(["bash", "-c", label], env=env, start_new_session=True)
 
@@ -599,7 +655,16 @@ def run_steps(label):
 
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, on_signal)
-    code = child.wait()
+    code = wait_steps(child, waits) if waits else child.wait()
+    if code is None:
+        say_stopped()
+        for sig, grace in ((signal.SIGTERM, 8), (signal.SIGKILL, 1)):  # a step's wrapper takes up to 4 s to stop its own run
+            try:
+                os.killpg(child.pid, sig)
+                child.wait(timeout=grace)
+            except (ProcessLookupError, PermissionError, subprocess.TimeoutExpired):
+                pass
+        sys.exit(124)
     sys.exit(128 - code if code < 0 else code)
 
 
@@ -1707,17 +1772,32 @@ def remote_exec(plan, fd, node, slot, label, t0):
         child = subprocess.Popen(["bash", "-c", line],
                                  start_new_session=True)
 
-        def on_signal(signum, _frame):
+        def stop():
             # shortcut: stops the check and its direct children only, so a worker it started may finish
             # on the node; switch to a process group (setsid) on the node if leftovers show up there.
-            subprocess.run(ssh + [host, f"pkill -TERM -P $(cat {base}/.heavy-pid) ; kill $(cat {base}/.heavy-pid)"],
-                           capture_output=True, timeout=30)
-            os.killpg(child.pid, signal.SIGTERM)
+            try:
+                subprocess.run(ssh + [host, f"pkill -TERM -P $(cat {base}/.heavy-pid) ; kill $(cat {base}/.heavy-pid)"],
+                               capture_output=True, timeout=30)
+            except (OSError, subprocess.TimeoutExpired):
+                pass  # the node does not answer; the connection here still ends
+            try:
+                os.killpg(child.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+        def on_signal(signum, _frame):
+            stop()
             sys.exit(128 + signum)
 
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, on_signal)
-        code = child.wait()
+        note_wait(False)
+        try:
+            code = child.wait(timeout=LIMIT["s"])
+        except subprocess.TimeoutExpired:  # not the node's failure, so the check is not run again here
+            say_stopped()
+            stop()
+            code = 124
         log_run(start=time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t0)), host=host, tokens=0,
                 waited=round(t1 - t0, 1), ran=round(time.time() - t1, 1), code=code, cmd=label[:160],
                 cwd=os.path.basename(os.getcwd()), note=None)
@@ -1877,7 +1957,8 @@ def run(argv):
     if stepwise(script):
         run_steps(script)
     need, t0, note = need_of(label), time.time(), None
-    if need == 0 and not ci:  # git and package installs: run now, holding nothing
+    free = need == 0 and not ci  # git and package installs: run now, holding nothing
+    if free and not LIMIT["s"]:
         try:
             os.execvp("bash", ["bash", "-c", argv[0]]) if shell else os.execvp(argv[0], argv)
         except FileNotFoundError:
@@ -1896,6 +1977,7 @@ def run(argv):
     if vitest:
         PROGRESS["file"] = vitest["RUNNER_POOL_PROGRESS"]
         atexit.register(remove_quietly, PROGRESS["file"])
+    note_wait(True)
     svc = acquire_lock(SVC, label, "the shared service stack") if SERVICES and re.search(SERVICES, label) else None
     got = {}  # an npm ci holds nothing either, but stays here to stamp what it installed
     while need:
@@ -1905,6 +1987,7 @@ def run(argv):
         note = remote_exec(plan, *got, label, t0)  # exits when the check ran there
         if all(usable(plan, n) for n in plan["nodes"]):
             plan = None
+    note_wait(False)
     mine, t1 = got, time.time()
     n = str(max(1, len(mine)))
     flags = os.environ.get("MAKEFLAGS", "")
@@ -1913,7 +1996,7 @@ def run(argv):
                CARGO_BUILD_JOBS=n, RUST_TEST_THREADS=n,
                MAKEFLAGS=flags if re.search(r"(?:^|\s)(?:-j|--jobs)", flags) else f"{flags} -j{n}".strip(),
                GRADLE_OPTS=(os.environ.get("GRADLE_OPTS", "") + f" -Dorg.gradle.workers.max={n}").strip(),
-               **vitest)
+               **vitest) if not free else None
     keep = list(mine.values()) + ([svc] if svc is not None else [])
     try:
         # The child keeps the lock fds: if this wrapper is SIGKILLed, the tokens stay taken until the run ends.
@@ -1948,7 +2031,16 @@ def run(argv):
 
     for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(s, on_signal)
-    code = child.wait()
+    try:
+        code = child.wait(timeout=LIMIT["s"])
+    except subprocess.TimeoutExpired:
+        say_stopped()
+        stop_group()
+        try:
+            child.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            pass  # killed below with the rest of its group
+        code = 124
     done["code"] = 128 - code if code < 0 else code
     if ci and done["code"] == 0 and os.path.isdir(os.path.join(ci["root"], "node_modules")):
         with open(os.path.join(ci["root"], "node_modules", NPM_STAMP), "w") as f:
@@ -2029,6 +2121,10 @@ def remove_node(host):
 def main():
     os.makedirs(DIR, exist_ok=True)
     a = sys.argv[1:]
+    if a[:1] == ["--limit"]:
+        if not re.fullmatch(r"[1-9]\d*", a[1] if len(a) > 1 else ""):
+            sys.exit("[runner-pool] --limit takes whole seconds above 0, as in: runner-pool --limit 600 -- npm test")
+        LIMIT["s"], a = int(a[1]), a[2:]
     if not a or a[0] in ("-h", "--help"):
         print(__doc__)
     elif a[0] == "--status":
