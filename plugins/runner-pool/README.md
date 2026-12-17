@@ -10,7 +10,9 @@ makes those commands share the cores instead.
 1. A hook checks every Bash and Monitor call. Tests, type checks, builds, e2e runs and
    `pre-commit run` are rewritten
    to run through `runner-pool` (a leading `cd <dir> &&` stays outside), and the Bash timeout is
-   raised to two hours so the run can wait for tokens. Claude does not have to resend anything.
+   raised to two hours so the run can wait for tokens. A timeout the call asked for still holds: it goes
+   along as `--limit <seconds>`, counted from when the run starts, and a run past it is stopped with
+   exit code 124, so a hung command does not sit there for two hours. Claude does not have to resend anything.
    The hook only changes the command: your permission rules still decide whether it runs, now
    against the wrapped command. Where wrapping would change what runs (a command sent to the
    background with `&`, or one that already calls `runner-pool` in part), the call is sent back

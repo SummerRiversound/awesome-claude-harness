@@ -10,7 +10,7 @@ what runs, the call is denied with the command to use instead. A segment that is
 call is allowed. A guard error never blocks: it is logged to ~/.cache/runner-pool/guard-errors.log and
 the call goes through.
 """
-import glob, json, os, re, shlex, sys, time, traceback
+import glob, json, math, os, re, shlex, sys, time, traceback
 
 
 def load_settings():
@@ -216,7 +216,7 @@ def one_test_file(line):
 def wrapped(seg):
     """The command text a runner-pool segment runs, as the shell will see it (no requoting)."""
     rest = re.split(r"runner-pool(?=\s|$)", seg, maxsplit=1)[1].strip()  # not the plugins/runner-pool/ directory
-    rest = re.sub(r"\A--(?:\s+|\Z)", "", rest)
+    rest = re.sub(r"\A(?:--limit\s+\S+\s*)?(?:--(?:\s+|\Z))?", "", rest)
     if not rest or rest.startswith("--"):
         return None
     w = words_of(rest)
@@ -317,7 +317,16 @@ def check(cmd, cwd, depth=0):
     return None, inner
 
 
-def rewrite(cmd):
+def own_limit(tool_input):
+    """The call's own timeout as runner-pool's --limit. The Bash timeout is raised so the run can wait for tokens; without
+    this a hung command would then run for two hours instead of the minutes the call gave it."""
+    t = tool_input.get("timeout")
+    if isinstance(t, bool) or not isinstance(t, (int, float)) or not 0 < t < MAX_TIMEOUT:
+        return ""
+    return f" --limit {math.ceil(t / 1000)}"
+
+
+def rewrite(cmd, limit=""):
     """The command run through runner-pool, or None when wrapping it would change what runs."""
     bare = re.sub(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", "", strip_heredocs(cmd))
     if re.search(r"runner-pool(?=\s|$)", cmd):
@@ -328,7 +337,7 @@ def rewrite(cmd):
     keep, rest = cmd[:lead.end()].lstrip(), cmd[lead.end():].strip()
     if not rest or re.match(r"gh(?:\s|$)", rest):
         return None  # runner-pool refuses to wrap gh
-    run = shlex.quote(runner_pool_path())
+    run = shlex.quote(runner_pool_path()) + limit
     w = words_of(rest)
     # argv form when the shell would split it exactly as shlex does: jest and Playwright then get a worker flag
     if shlex.join(w) == rest and not ASSIGN.match(w[0]) and w[0] not in BUILTINS:
@@ -418,7 +427,7 @@ def main():
             "at once and nearly froze this computer. Drop RUNNER_POOL_BYPASS=1 and run the command as it is: "
             "the hook routes it through the pool, and one test file, a commit, a push, a linter or npm ci runs at once."))
     if seg:
-        new = rewrite(cmd)
+        new = rewrite(cmd, own_limit(data["tool_input"]))
         wrap(data, cmd, new) if new else deny(seg)
         return
     hook = os.path.expanduser(os.environ.get("RUNNER_POOL_INNER_HOOK", ""))
