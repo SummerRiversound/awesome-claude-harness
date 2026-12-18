@@ -1,0 +1,35 @@
+# harness-skills
+
+**Four skills that catch the mistakes a coding agent makes around a pull request:** a review gate before a draft PR goes ready, a design checklist before coding, references before building a new look, and a short retrospective that improves your setup instead of your code. Claude picks each one up when the situation fits, so you rarely type them.
+
+## The skills
+
+**ready-review** — the gate before a draft PR is marked ready. Three read-only reviews run in parallel: defects (Codex when it is installed and signed in, otherwise Opus), standards and spec. One agent then fixes every finding it cannot refute with evidence, and a fresh reviewer checks only those fixes. Only open questions come back to you; with nothing open, the PR goes ready. The summary you get at the end reads like this example:
+
+```
+Reviewed at 4f2c1ab (defects: opus, standards, spec)
+Fixed: 3 — empty list crashed the export, a missing permission check on the
+       second entry point, a test whose mock could never fail
+Refuted with evidence: 1
+Open for you: 1 — keep the old CSV column order for the finance sheet,
+              or switch to the new one? (recommended: keep)
+```
+
+**design-check** — a checklist distilled from repeated review findings, read before writing code from a design and again before a PR opens. It asks about dependency direction, where a shared guard lives, docs that must change with the code, every copy of a cause you fixed, the paths the change did not edit, fakes that match the real service, failure and empty states, and tests that claim only what they really check.
+
+**show-first** — for a look you judge by eye (a new screen, an icon, store screenshots). Before building, Claude gathers references and shows you a few directions to pick from, instead of building one guess and polishing it.
+
+**session-retro** — a one-turn retrospective, run right after a PR goes ready or before a handoff. It proposes changes to the agent's environment (rules, checks, shortcuts to the right file), never to the code, and saves them under `~/.claude/retro/` so a compacted conversation cannot lose them.
+
+## Install
+
+```
+/plugin marketplace add https://github.com/SummerRiversound/awesome-claude-harness.git
+/plugin install harness-skills@awesome-claude-harness
+```
+
+ready-review and show-first call skills from [mattpocock/skills](https://github.com/mattpocock/skills) (`code-review` and `prototype`), so install that marketplace too. ready-review uses the GitHub CLI (`gh`) to read the PR and mark it ready.
+
+## License
+
+MIT, see [`LICENSE`](../../LICENSE).

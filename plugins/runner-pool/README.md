@@ -5,7 +5,39 @@ test suite, type check or build normally grabs every core it can. With five sess
 once, the laptop stalls, tests time out and the sessions retry, which makes it worse. This plugin
 makes those commands share the cores instead.
 
+![runner-pool in the Paseo panel: tokens in use, the queue, and CPU and memory per machine](paseo/assets/overview.png)
+
+## Install
+
+```
+/plugin marketplace add https://github.com/SummerRiversound/awesome-claude-harness.git
+/plugin install runner-pool@awesome-claude-harness
+```
+
+Then add this to `env` in `~/.claude/settings.json` and restart Claude Code. It raises Claude
+Code's Bash limit to its maximum, two hours, so a run can wait for tokens and still finish. The
+hook asks Claude to run whole suites in the background, which has the same two-hour ceiling.
+
+```json
+"BASH_MAX_TIMEOUT_MS": "7200000"
+```
+
+Needs Python 3 and macOS or Linux.
+
+Installed `heavy-run` before? That is this plugin's old name, and `/plugin update` keeps it at its last version. Remove it with `/plugin uninstall heavy-run@awesome-claude-harness`; with both installed, a test or build command is wrapped by both hooks and queues in two separate pools.
+
+After `/plugin update`, sessions already running keep the hook and script of the version they
+started with; that older copy hands each run and each hook call to the newest version installed
+in the same plugin cache, so an update reaches them without a restart.
+
 ## What it does
+
+A hook sends tests, type checks and builds through `runner-pool`, which hands out a fixed pool of
+CPU tokens: each run waits for its share, and its worker count is set to match. Machines you
+attach over ssh take runs too. The details:
+
+<details>
+<summary>How the hook, the token pool and the remote slots work</summary>
 
 1. A hook checks every Bash and Monitor call. Tests, type checks, builds, e2e runs and
    `pre-commit run` are rewritten
@@ -110,26 +142,7 @@ Counting shares instead of measuring idle CPU is deliberate. Two sessions that b
 cores start at the same moment and overload the machine; counted shares cannot double-book.
 Kubernetes, the GNU make jobserver and Bazel admit work the same way.
 
-## Install
-
-```
-/plugin marketplace add https://github.com/SummerRiversound/awesome-claude-harness.git
-/plugin install runner-pool@awesome-claude-harness
-```
-
-Then add this to `env` in `~/.claude/settings.json` and restart Claude Code. It raises Claude
-Code's Bash limit to its maximum, two hours, so a run can wait for tokens and still finish. The
-hook asks Claude to run whole suites in the background, which has the same two-hour ceiling.
-
-```json
-"BASH_MAX_TIMEOUT_MS": "7200000"
-```
-
-Needs Python 3 and macOS or Linux.
-
-After `/plugin update`, sessions already running keep the hook and script of the version they
-started with; that older copy hands each run and each hook call to the newest version installed
-in the same plugin cache, so an update reaches them without a restart.
+</details>
 
 ## Use
 
