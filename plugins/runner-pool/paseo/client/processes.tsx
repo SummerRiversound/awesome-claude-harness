@@ -7,7 +7,7 @@ import {
   type Group, type MachineId, type Proc, procExplainRpc, procListRpc, procReapRpc, procSignalRpc, type SignalOutput,
   type SortKey, type Verdict, agentSlots,
 } from '../shared/processes'
-import { type Ctx, dur, KIND_ICON, fmtBytes, kindColor, level, LiveToggle, luminance, MachinePicker, NUM, PALETTE, Panel, Segmented, Tip, Title, toneColor, Why } from './kit'
+import { type Ctx, ctxOf, dur, KIND_ICON, fmtBytes, kindColor, level, LiveToggle, MachinePicker, NUM, PALETTE, Panel, readFailed, Segmented, Tip, Title, toneColor, Why } from './kit'
 import type { TabProps } from './tabs'
 
 const PAGE = 50
@@ -53,7 +53,7 @@ function GroupTip({ x, g }: { x: P; g: Group }) {
         <Text numberOfLines={2} style={{ flex: 1, color: x.c.foreground, fontSize: 13, fontWeight: '600' }}>{nameOf(x, g)}</Text>
       </View>
       {g.detail && g.kind !== 'agent' ? <Text style={{ color: x.c.foregroundMuted, fontSize: 12 }}>{x.t('procs.by', { agent: g.detail })}</Text> : null}
-      <Text style={{ color: x.c.foregroundMuted, fontSize: 12, ...NUM }}>{x.t('procs.tip', { cores: cores(g.cores), mem: fmtBytes(g.rss), n: g.count })}</Text>
+      <Text style={{ color: x.c.foregroundMuted, fontSize: 12, ...NUM }}>{x.t('procs.tip', { cores: cores(g.cores), mem: fmtBytes(g.rss), count: g.count })}</Text>
       {g.top.map(p => (
         <View key={p.pid} style={{ flexDirection: 'row', gap: 8 }}>
           <Text numberOfLines={1} style={{ flex: 1, color: x.c.foreground, fontSize: 12 }}>{p.name}</Text>
@@ -135,7 +135,7 @@ function Legend({ x, groups, picked, onPick, onReap, compact }: { x: P; groups: 
                 {g.kind === 'leftover' ? <Why x={x} text={x.t('procs.why.leftover')} /> : null}
               </View>
               {g.detail && g.kind !== 'agent' ? <Text numberOfLines={1} style={{ flexShrink: 2, color: x.c.foregroundMuted, fontSize: 12 }}>{x.t('procs.by', { agent: g.detail })}</Text> : null}
-              {compact ? <Text style={{ color: x.c.foregroundMuted, fontSize: 12, ...NUM }}>{[x.t('procs.cores', { n: cores(g.cores) }), fmtBytes(g.rss), x.t('procs.nProcs', { n: g.count })].join(' · ')}</Text> : null}
+              {compact ? <Text style={{ color: x.c.foregroundMuted, fontSize: 12, ...NUM }}>{[x.t('procs.cores', { n: cores(g.cores) }), fmtBytes(g.rss), x.t('procs.nProcs', { count: g.count })].join(' · ')}</Text> : null}
             </View>
             {compact ? null : (
               <>
@@ -173,8 +173,9 @@ export function Chip({ x, on, label, g, onPress }: { x: P; on: boolean; label: s
 }
 
 const COLS: { key: SortKey; width?: number; flex?: number; right?: boolean }[] = [
+  // Wide enough for the longest translations ("Durchschnitt" with its info icon, "En cours depuis"); longer ones end in "…".
   { key: 'name', flex: 2 }, { key: 'group', flex: 1.4 }, { key: 'cpu', width: 64, right: true },
-  { key: 'avg', width: 70, right: true }, { key: 'rss', width: 76, right: true }, { key: 'elapsed', width: 76, right: true },
+  { key: 'avg', width: 96, right: true }, { key: 'rss', width: 84, right: true }, { key: 'elapsed', width: 100, right: true },
 ]
 
 function Header({ x, sort, onSort }: { x: P; sort: { key: SortKey; desc: boolean }; onSort: (k: SortKey) => void }) {
@@ -185,7 +186,7 @@ function Header({ x, sort, onSort }: { x: P; sort: { key: SortKey; desc: boolean
         return (
           <Pressable key={col.key} accessibilityRole="button" accessibilityLabel={x.t(`procs.col.${col.key}`)} onPress={() => onSort(col.key)}
             style={{ width: col.width, flex: col.flex, flexDirection: 'row', alignItems: 'center', gap: 3, justifyContent: col.right ? 'flex-end' : 'flex-start' }}>
-            <Text style={{ color: on ? x.c.foreground : x.c.foregroundMuted, fontSize: 12, fontWeight: on ? '600' : '400' }}>{x.t(`procs.col.${col.key}`)}</Text>
+            <Text numberOfLines={1} style={{ flexShrink: 1, color: on ? x.c.foreground : x.c.foregroundMuted, fontSize: 12, fontWeight: on ? '600' : '400' }}>{x.t(`procs.col.${col.key}`)}</Text>
             {col.key === 'avg' ? <Why x={x} text={x.t('procs.why.avg')} below /> : null}
             {on ? <Icon name={sort.desc ? 'ArrowDown' : 'ArrowUp'} size={12} color={x.c.foreground} /> : null}
           </Pressable>
@@ -321,7 +322,7 @@ export function VerdictCard({ x, v, onDismiss }: { x: P; v: Verdict; onDismiss: 
     if (v.kind === 'run' && v.detail) facts.push(x.t('procs.own.by', { agent: v.detail }))
     if (v.leftTree) facts.push(x.t('procs.own.leftTree'))
     if (v.parent) facts.push(x.t('procs.own.parent', { parent: v.parent }))
-    if (v.children) facts.push(x.t('procs.own.children', { n: v.children }))
+    if (v.children) facts.push(x.t('procs.own.children', { count: v.children }))
     facts.push(x.t('procs.own.now', { cpu: pctText(v.cpu), mem, avg: pctText(v.avg), d: dur(x, v.elapsed) }))
     if (v.ceiling != null) facts.push(x.t('procs.own.ceiling', { d: dur(x, v.ceiling) }))
     if (v.guard) facts.push(x.t(`procs.guard.${v.guard}`))
@@ -379,7 +380,7 @@ export function outcomeText(x: P, p: Proc, sig: 'TERM' | 'KILL', r: SignalOutput
   }
 }
 
-export function ProcessesTab({ c, t, compact }: TabProps) {
+export function ProcessesTab({ c, t, locale, compact }: TabProps) {
   const [machine, setMachine] = useState<MachineId>('mac')
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'cpu', desc: true })
   const [text, setText] = useState('')
@@ -413,7 +414,7 @@ export function ProcessesTab({ c, t, compact }: TabProps) {
   useEffect(() => { // a node taken out of the node file
     if (machine !== 'mac' && q.data && !q.data.nodes.includes(machine)) setMachine('mac')
   }, [machine, q.data])
-  const x: P = { c, t, dark: luminance(c.surface0) < 0.2, now: Date.now(), slot: agentSlots(d?.groups ?? [], PALETTE.length) }
+  const x: P = { ...ctxOf(c, t, locale, Date.now()), slot: agentSlots(d?.groups ?? [], PALETTE.length) }
   const byId = new Map(d?.groups.map(g => [g.id, g]) ?? [])
 
   const explainM = useMutation({ mutationFn: (p: Proc) => explain({ machine, pid: p.pid }), onSuccess: v => setVerdict(v) })
@@ -458,7 +459,7 @@ export function ProcessesTab({ c, t, compact }: TabProps) {
       {!d ? (
         <Text style={{ color: c.foregroundMuted }}>{q.error ? t('error', { msg: (q.error as Error).message }) : t('loading')}</Text>
       ) : d.error ? (
-        <Notice x={x} tone="bad" text={t('procs.offline', { host: d.host || t('procs.node'), msg: d.error })} onDismiss={() => void q.refetch()} />
+        <Notice x={x} tone="bad" text={readFailed(x, d)} onDismiss={() => void q.refetch()} />
       ) : (
         <>
           <Panel x={x} icon="Users" title={<><Title x={x}>{t('procs.who')}</Title><Why x={x} text={t('procs.why.who')} /></>}>

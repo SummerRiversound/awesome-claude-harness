@@ -36,6 +36,8 @@ export const dockerView = z.object({
   host: z.string(),
   online: z.boolean(),
   error: z.string().nullable(),
+  /** The read ran out of time: worth another try, unlike a missing tool. */
+  timedOut: z.boolean().optional(),
   engine,
   version: z.string().nullable(),
   /** The docker binary used, found on PATH or in a usual place. */

@@ -9,9 +9,10 @@ import {
 import type { Kind } from '../shared/status'
 import { pct } from '../shared/view'
 import {
-  Chart, type Colors, ContextMenu, type Ctx, dur, KIND_ICON, KindBadge, kindColor, KINDS, luminance, type MenuItem, menuProps, NUM, PALETTE, Panel,
+  Chart, clock, type Colors, ContextMenu, type Ctx, ctxOf, day, dur, KIND_ICON, KindBadge, kindColor, KINDS, type MenuItem, menuProps, NUM, PALETTE, Panel,
   type Point, pointOf, Segmented, type T, Tip, Title, Why,
 } from './kit'
+import { Setup } from './setup'
 import type { TabProps } from './tabs'
 
 const RANGES: RunsRange[] = ['1h', '6h', '24h', '7d']
@@ -28,20 +29,21 @@ const hostColor = (x: Ctx, host: string, order: string[]) => {
 const muted = (x: Ctx, size = 12) => ({ color: x.c.foregroundMuted, fontSize: size })
 const hovered = (st: { pressed: boolean }) => (st as { hovered?: boolean }).hovered || st.pressed
 
-/** A clock time, with the date when it is not today. */
-function when(t: number, now: number, seconds = false) {
-  const d = new Date(t)
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', ...(seconds ? { second: '2-digit' } : {}) })
-  return d.toDateString() === new Date(now).toDateString() ? time : `${d.getMonth() + 1}/${d.getDate()} ${time}`
+/** A clock time in the app's language, with the day when it is not today. */
+function when(x: Ctx, t: number, seconds = false) {
+  const time = clock(x, t, seconds)
+  return new Date(t).toDateString() === new Date(x.now).toDateString() ? time : `${day(x, t)} ${time}`
 }
 
-export function RunsTab({ c, t, compact }: TabProps) {
+export function RunsTab({ c, t, locale, compact, setup, go }: TabProps) {
   const [range, setRange] = useState<RunsRange>('24h')
   const read = useRpc(runsRpc)
   const toast = useToast()
   const q = useQuery({ queryKey: ['runner-pool', 'runs', range], queryFn: () => read({ range }), refetchInterval: 30_000, placeholderData: keepPreviousData })
+  // Without runner-pool there is no run log: say what it is and how to get it, not an empty dashboard.
+  if (setup && !q.data?.runs.length) return <Setup x={ctxOf(c, t, locale, Date.now())} error={setup} compact={compact} go={go} />
   if (!q.data) return <Text style={{ color: c.foregroundMuted }}>{q.error ? t('error', { msg: (q.error as Error).message }) : t('loading')}</Text>
-  return <RunsBody c={c} t={t} compact={compact} data={q.data} range={range} onRange={setRange} say={m => toast.show(m)} />
+  return <RunsBody c={c} t={t} locale={locale} compact={compact} data={q.data} range={range} onRange={setRange} say={m => toast.show(m)} />
 }
 
 function Chip({ x, on, label, count, icon, mark, onPress }: {
@@ -127,9 +129,9 @@ function Detail({ x, r, onCopy }: { x: Ctx; r: Run; onCopy: () => void }) {
           <View style={{ flex: Math.max(r.ran, (r.wait + r.ran) * 0.01), backgroundColor: col }} />
         </View>
         <Text style={{ ...muted(x), ...NUM }}>
-          {[x.t('runs.detail.queued', { t: when(r.queued, x.now, true) }), r.wait >= 1 ? x.t('tip.waited', { d: dur(x, r.wait) }) : null,
-            x.t('runs.detail.started', { t: when(r.start, x.now, true) }), x.t('tip.ran', { d: dur(x, r.ran) }),
-            x.t('runs.detail.ended', { t: when(r.end, x.now, true) })].filter(Boolean).join(' · ')}
+          {[x.t('runs.detail.queued', { t: when(x, r.queued, true) }), r.wait >= 1 ? x.t('tip.waited', { d: dur(x, r.wait) }) : null,
+            x.t('runs.detail.started', { t: when(x, r.start, true) }), x.t('tip.ran', { d: dur(x, r.ran) }),
+            x.t('runs.detail.ended', { t: when(x, r.end, true) })].filter(Boolean).join(' · ')}
         </Text>
       </View>
     </View>
@@ -153,7 +155,7 @@ function Table({ x, runs, compact, hosts, onMenu, onCopy }: {
   const cols: Col[] = compact ? ['kind', 'project', 'wait', 'ran', 'result'] : ['kind', 'project', 'machine', 'queued', 'wait', 'ran', 'result']
   const width: Partial<Record<Col, number>> = compact
     ? { kind: 28, wait: 52, ran: 52, result: 24 }
-    : { kind: 128, machine: 64, queued: 92, wait: 70, ran: 70, result: 92 }
+    : { kind: 128, machine: 64, queued: 92, wait: 70, ran: 70, result: 124 } // result fits "Fehlgeschlagen 1"
   const cell = (col: Col) => ({ width: width[col], flex: width[col] ? undefined : 1, alignItems: NUMERIC.includes(col) ? 'flex-end' as const : 'flex-start' as const })
   const sorted = [...runs].sort((a, b) => (sort.desc ? -1 : 1) * ORDER[sort.col](a, b))
   return (
@@ -192,13 +194,13 @@ function Table({ x, runs, compact, hosts, onMenu, onCopy }: {
                       <Icon name={hostIcon(r.host)} size={14} color={hostColor(x, r.host, hosts)} />
                       <Text numberOfLines={1} style={{ ...muted(x), flexShrink: 1 }}>{r.host === 'local' ? 'Mac' : r.host}</Text>
                     </View>
-                  ) : col === 'queued' ? <Text style={{ ...muted(x), ...NUM }}>{when(r.queued, x.now)}</Text>
+                  ) : col === 'queued' ? <Text style={{ ...muted(x), ...NUM }}>{when(x, r.queued)}</Text>
                   : col === 'wait' ? <Text style={{ color: r.wait >= 60 ? x.c.statusWarning : x.c.foregroundMuted, fontSize: 12, ...NUM }}>{r.wait >= 1 ? dur(x, r.wait) : '–'}</Text>
                   : col === 'ran' ? <Text style={{ color: x.c.foreground, fontSize: 12, ...NUM }}>{dur(x, r.ran)}</Text>
                   : (
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
                       <Icon name={RESULT_ICON[r.result]} size={14} color={resultColor(x, r.result)} />
-                      {compact ? null : <Text style={{ color: resultColor(x, r.result), fontSize: 12, ...NUM }}>{r.code ? x.t(`runs.result.${r.result}`) + ` ${r.code}` : x.t('runs.result.ok')}</Text>}
+                      {compact ? null : <Text numberOfLines={1} style={{ flexShrink: 1, color: resultColor(x, r.result), fontSize: 12, ...NUM }}>{r.code ? x.t(`runs.result.${r.result}`) + ` ${r.code}` : x.t('runs.result.ok')}</Text>}
                     </View>
                   )}
               </View>
@@ -218,10 +220,10 @@ function Table({ x, runs, compact, hosts, onMenu, onCopy }: {
 
 type ProjectSort = 'count' | 'ran' | 'wait' | 'failed'
 
-export function RunsBody({ c, t, compact, data, range, onRange, say }: {
-  c: Colors; t: T; compact: boolean; data: RunsView; range: RunsRange; onRange: (r: RunsRange) => void; say: (msg: string) => void
+export function RunsBody({ c, t, locale, compact, data, range, onRange, say }: {
+  c: Colors; t: T; locale: string; compact: boolean; data: RunsView; range: RunsRange; onRange: (r: RunsRange) => void; say: (msg: string) => void
 }) {
-  const x: Ctx = { c, t, dark: luminance(c.surface0) < 0.2, now: data.now }
+  const x = ctxOf(c, t, locale, data.now)
   const [f, setF] = useState<Filter>(NO_FILTER)
   const [hoverT, setHoverT] = useState<number | null>(null)
   const [menu, setMenu] = useState<{ at: Point; title?: string; items: MenuItem[] } | null>(null)
@@ -257,8 +259,7 @@ export function RunsBody({ c, t, compact, data, range, onRange, say }: {
   const hostName = (h: string) => (h === 'local' ? t('runs.machine.mac') : h)
   const { ms, bucket } = RUNS_RANGE[range]
   const times = sum.buckets.map(b => b.t)
-  const stamp = (tm: number) => (ms > 6 * 3_600_000 ? `${new Date(tm).getMonth() + 1}/${new Date(tm).getDate()} ` : '') +
-    new Date(tm).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const stamp = (tm: number) => (ms > 6 * 3_600_000 ? `${day(x, tm)} ` : '') + clock(x, tm)
   const chart = { x, times, hoverT, onHover: setHoverT, stamp, from: times.length ? stamp(times[0]) : '', to: t('cpu.now') }
   const o = sum.overall
   const byId = new Map(shown.map(r => [r.id, r]))
@@ -320,7 +321,7 @@ export function RunsBody({ c, t, compact, data, range, onRange, say }: {
       <Panel x={x} icon="ChartColumn" title={<><Title x={x}>{t('runs.overTime')}</Title><Why x={x} text={t('runs.why.overTime')} /></>}
         right={compact ? null : <Text style={{ ...muted(x), ...NUM }}>{t('runs.perBucket', { d: dur(x, bucket / 1000) })}</Text>}>
         <Text style={{ color: c.foreground, fontSize: 13, ...NUM }}>
-          {active ? t('runs.of', { shown: o.count, total: data.runs.length }) : t('runs.count', { n: o.count })}
+          {active ? t('runs.of', { shown: o.count, total: data.runs.length }) : t('runs.count', { count: o.count })}
           {o.count ? ` · ${t('runs.facts', { node: Math.round((o.onNode / o.count) * 100), p50: dur(x, o.waitP50 ?? 0), p90: dur(x, o.waitP90 ?? 0) })}` : ''}
         </Text>
         <View style={{ gap: 6 }}>
@@ -356,20 +357,29 @@ export function RunsBody({ c, t, compact, data, range, onRange, say }: {
       </Panel>
 
       <View style={{ flexDirection: compact ? 'column' : 'row', flexWrap: compact ? 'nowrap' : 'wrap', gap: 16, alignItems: 'stretch' }}>
-        <Panel x={x} flex icon="Shapes" title={<Title x={x}>{t('runs.byKind')}</Title>}>
-          <BarsLegend x={x} />
+        <Panel x={x} flex={!compact} icon="Shapes" title={<Title x={x}>{t('runs.byKind')}</Title>}>
+          {/* Column heads as icons, so a long word ("Fehlgeschlagen") never pushes the numbers out of line. */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 6 }}>
+            <View style={{ flex: 1 }}><BarsLegend x={x} /></View>
+            <Tip x={x} content={t('runs.sort.count')} align="right" style={{ width: 36, alignItems: 'flex-end' }}>
+              <Icon name="Hash" size={12} color={c.foregroundMuted} />
+            </Tip>
+            <Tip x={x} content={t('runs.result.failed')} align="right" style={{ width: 36, alignItems: 'flex-end' }}>
+              <Icon name={RESULT_ICON.failed} size={12} color={c.statusDanger} />
+            </Tip>
+          </View>
           <View style={{ gap: 4 }}>
             {sum.kinds.map(k => (
-              <Tip key={k.kind} x={x} content={`${t(`kind.${k.kind}`)} · ${t('runs.count', { n: k.count })} · ${t('tip.ran', { d: dur(x, k.ran) })} · ${t('tip.waited', { d: dur(x, k.wait) })}`}>
+              <Tip key={k.kind} x={x} content={`${t(`kind.${k.kind}`)} · ${t('runs.count', { count: k.count })} · ${t('tip.ran', { d: dur(x, k.ran) })} · ${t('tip.waited', { d: dur(x, k.wait) })}`}>
                 <Pressable accessibilityRole="button" accessibilityState={{ selected: f.kind.includes(k.kind) }} onPress={() => toggle('kind', k.kind as Kind)}
                   style={st => ({ flexDirection: 'row', alignItems: 'center', gap: 10, height: 34, paddingHorizontal: 6, borderRadius: 6,
                     backgroundColor: f.kind.includes(k.kind) || hovered(st) ? c.surface2 : 'transparent' })}>
                   <KindBadge x={x} kind={k.kind} size={20} />
-                  <Text numberOfLines={1} style={{ width: 86, color: c.foreground, fontSize: 13 }}>{t(`kind.${k.kind}`)}</Text>
+                  <Text numberOfLines={1} style={{ width: 96, color: c.foreground, fontSize: 13 }}>{t(`kind.${k.kind}`)}</Text>
                   <Bars x={x} ran={k.ran} wait={k.wait} max={kindMax} color={kindColor(x, k.kind)} />
-                  <Text style={{ width: 36, color: c.foreground, fontSize: 12, textAlign: 'right', ...NUM }}>{k.count}</Text>
-                  <Text style={{ width: 54, color: k.failed ? c.statusDanger : c.foregroundMuted, fontSize: 12, textAlign: 'right', ...NUM }}>
-                    {k.failed ? t('runs.failures', { n: k.failed }) : '–'}
+                  <Text numberOfLines={1} style={{ width: 36, color: c.foreground, fontSize: 12, textAlign: 'right', ...NUM }}>{k.count}</Text>
+                  <Text numberOfLines={1} style={{ width: 36, color: k.failed ? c.statusDanger : c.foregroundMuted, fontSize: 12, textAlign: 'right', ...NUM }}>
+                    {k.failed || '–'}
                   </Text>
                 </Pressable>
               </Tip>
@@ -378,10 +388,13 @@ export function RunsBody({ c, t, compact, data, range, onRange, say }: {
           </View>
         </Panel>
 
-        <Panel x={x} flex icon="Folders" title={<Title x={x}>{t('runs.byProject')}</Title>}
-          right={<Segmented x={x} value={projectSort} onChange={setProjectSort}
-            options={(['ran', 'wait', 'count', 'failed'] as const).map(v => ({ value: v, label: t(`runs.sort.${v}`) }))} />}>
-          <BarsLegend x={x} />
+        <Panel x={x} flex={!compact} icon="Folders" title={<Title x={x}>{t('runs.byProject')}</Title>}>
+          {/* Under the title, not beside it: four sort labels and a title do not fit one row in German. */}
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 14, rowGap: 8 }}>
+            <Segmented x={x} value={projectSort} onChange={setProjectSort}
+              options={(['ran', 'wait', 'count', 'failed'] as const).map(v => ({ value: v, label: t(`runs.sort.${v}`) }))} />
+            <BarsLegend x={x} />
+          </View>
           <View style={{ gap: 4 }}>
             {(allProjects ? projects : projects.slice(0, 8)).map(p => (
               <Pressable key={p.project} accessibilityRole="button" accessibilityState={{ selected: f.project === p.project }}
@@ -390,7 +403,7 @@ export function RunsBody({ c, t, compact, data, range, onRange, say }: {
                   backgroundColor: f.project === p.project || hovered(st) ? c.surface2 : 'transparent' })}>
                 <Text numberOfLines={1} style={{ width: compact ? 110 : 150, color: c.foreground, fontSize: 13 }}>{p.project}</Text>
                 <Bars x={x} ran={p.ran} wait={p.wait} max={projectMax} color={c.accent} />
-                <Text style={{ width: 52, color: projectSort === 'failed' && p.failed ? c.statusDanger : c.foreground, fontSize: 12, textAlign: 'right', ...NUM }}>{metric(p)}</Text>
+                <Text numberOfLines={1} style={{ minWidth: 52, color: projectSort === 'failed' && p.failed ? c.statusDanger : c.foreground, fontSize: 12, textAlign: 'right', ...NUM }}>{metric(p)}</Text>
               </Pressable>
             ))}
             {projects.length > 8 ? (
@@ -402,7 +415,7 @@ export function RunsBody({ c, t, compact, data, range, onRange, say }: {
           </View>
         </Panel>
 
-        <Panel x={x} flex icon="Hourglass" title={<Title x={x}>{t('runs.topWaits')}</Title>}>
+        <Panel x={x} flex={!compact} icon="Hourglass" title={<Title x={x}>{t('runs.topWaits')}</Title>}>
           <View style={{ gap: 4 }}>
             {top.slice(0, 8).map(r => (
               <View key={r.id}>
@@ -415,7 +428,7 @@ export function RunsBody({ c, t, compact, data, range, onRange, say }: {
                   <View style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: c.surface2, overflow: 'hidden' }}>
                     <View style={{ width: pct(r.wait, top[0].wait), height: 6, borderRadius: 3, backgroundColor: c.statusWarning }} />
                   </View>
-                  <Text style={{ width: 48, color: c.foreground, fontSize: 12, textAlign: 'right', ...NUM }}>{dur(x, r.wait)}</Text>
+                  <Text numberOfLines={1} style={{ minWidth: 48, color: c.foreground, fontSize: 12, textAlign: 'right', ...NUM }}>{dur(x, r.wait)}</Text>
                 </Pressable>
                 {topSel === r.id ? <Detail x={x} r={r} onCopy={() => copy(r)} /> : null}
               </View>
@@ -426,7 +439,7 @@ export function RunsBody({ c, t, compact, data, range, onRange, say }: {
       </View>
 
       <Panel x={x} icon="ListTree" title={<Title x={x}>{t('tab.runs')}</Title>}
-        right={<Text style={{ ...muted(x), ...NUM }}>{active ? t('runs.of', { shown: shown.length, total: data.runs.length }) : t('runs.count', { n: shown.length })}</Text>}>
+        right={<Text style={{ ...muted(x), ...NUM }}>{active ? t('runs.of', { shown: shown.length, total: data.runs.length }) : t('runs.count', { count: shown.length })}</Text>}>
         {data.runs.length === 0 ? <Text style={muted(x, 13)}>{t('runs.empty')}</Text>
           : <Table x={x} runs={shown} compact={compact} hosts={hosts} onMenu={runMenu} onCopy={copy} />}
       </Panel>

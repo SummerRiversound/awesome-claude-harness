@@ -5,7 +5,7 @@ test suite, type check or build normally grabs every core it can. With five sess
 once, the laptop stalls, tests time out and the sessions retry, which makes it worse. This plugin
 makes those commands share the cores instead.
 
-![runner-pool in the Paseo panel: tokens in use, the queue, and CPU and memory per machine](paseo/assets/overview.png)
+![runner-pool in Paseo: two runs waiting, this Mac's slots and charts, two nodes with full slots, and the queue](paseo/assets/overview.png)
 
 ## Install
 
@@ -29,6 +29,13 @@ Installed `heavy-run` before? That is this plugin's old name, and `/plugin updat
 After `/plugin update`, sessions already running keep the hook and script of the version they
 started with; that older copy hands each run and each hook call to the newest version installed
 in the same plugin cache, so an update reaches them without a restart.
+
+## See it in Paseo
+
+If you run your sessions in [Paseo](https://paseo.sh), the Runner Pool plugin from its plugin
+marketplace shows the pool as a screen: the slots each run holds here and on every node, the
+queue with when each waiting run should start, a week of runs, and which agent is using the CPU,
+ports and Docker; the picture above is that screen. Its source is in [`paseo/`](paseo/).
 
 ## What it does
 

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { failure } from './fail'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { cpus, homedir, totalmem } from 'node:os'
 import { basename, join } from 'node:path'
@@ -377,7 +378,7 @@ async function macCwd(pid: number): Promise<string | null> {
 
 async function snapMac(withIds: boolean): Promise<Snap> {
   const [table, ids] = await Promise.all([macPs(), withIds ? macIds() : new Map<number, string>()])
-  return { machine: 'mac', host: 'this Mac', uid: process.getuid?.() ?? -1, cores: cpus().length, memTotal: totalmem(), table, ids, cwd: new Map() }
+  return { machine: 'mac', host: 'mac', uid: process.getuid?.() ?? -1, cores: cpus().length, memTotal: totalmem(), table, ids, cwd: new Map() }
 }
 
 async function snapNode(host: string): Promise<Snap> {
@@ -446,10 +447,10 @@ export async function listProcs(input: ListInput, { paseo }: PluginHandlerContex
   const empty = { groups: [], procs: [], matched: 0, total: 0, cores: null, memTotal: null }
   try {
     const { snap, c } = await survey(input.machine, paseo, notes)
-    return { machine: input.machine, host: snap.host, online: true, error: null, cores: snap.cores, memTotal: snap.memTotal,
+    return { machine: input.machine, host: snap.host, online: true, error: null, timedOut: false, cores: snap.cores, memTotal: snap.memTotal,
       groups: c.groups, ...view(toProcs(snap.table, c), c.groups, input), total: snap.table.length, notes, nodes: nodeHosts() }
   } catch (e) {
-    return { machine: input.machine, host: input.machine === 'mac' ? 'this Mac' : input.machine, online: false, error: (e as Error).message.slice(0, 200), notes, nodes: nodeHosts(), ...empty }
+    return { machine: input.machine, host: input.machine, online: false, ...failure(e), notes, nodes: nodeHosts(), ...empty }
   }
 }
 

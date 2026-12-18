@@ -128,7 +128,7 @@ export function MachineMetrics({ x, m, hoverT, onHover, from, columns, children 
     <View style={{ gap: 14 }}>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         <Tile x={x} icon="Cpu" label={x.t('m.cpu')} value={pctText(s?.cpu)} share={s?.cpu ?? null} tone={level(s?.cpu, 0.75, 0.9)}
-          sub={m.coreCount ? x.t('m.cores', { n: m.coreCount }) : ''} on={open === 'cpu'} onPress={() => toggle('cpu')} />
+          sub={m.coreCount ? x.t('m.cores', { count: m.coreCount }) : ''} on={open === 'cpu'} onPress={() => toggle('cpu')} />
         <Tile x={x} icon="MemoryStick" label={x.t('m.memory')} value={mem ? pctText(mem.used / mem.total) : '–'} share={mem ? mem.used / mem.total : null} tone={memTone(mem)}
           sub={mem ? `${fmtBytes(mem.used)} / ${fmtBytes(mem.total)}` : ''} on={open === 'memory'} onPress={() => toggle('memory')} />
         <Tile x={x} icon="ArrowLeftRight" label={x.t('m.swap')} value={mem ? fmtBytes(mem.swapUsed) : '–'} share={swapShare} tone={level(swapShare, 0.5, 0.8)}

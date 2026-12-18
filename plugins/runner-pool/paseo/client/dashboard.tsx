@@ -5,8 +5,8 @@ import { columnsOf, type Machine, type MetricsView, type Range } from '../shared
 import type { NodeState, Span, StatusView } from '../shared/status'
 import { packRows, pct, situation } from '../shared/view'
 import {
-  Chart, type Colors, ContextMenu, etaText, type Ctx, KINDS, type MenuItem, Meter, NUM, PALETTE, Panel, Pill, type Point, pointOf, RunTip, type T, TONE_ICON, Tip, type Tone, Title, Why, KindBadge,
-  dur, inkOn, kindColor, KIND_ICON, level, luminance, ProgressStrip, project, Segmented, toneColor,
+  Chart, type Colors, ContextMenu, ctxOf, etaText, type Ctx, KINDS, type MenuItem, Meter, NUM, PALETTE, Panel, Pill, type Point, pointOf, RunTip, type T, TONE_ICON, Tip, type Tone, Title, Why, KindBadge,
+  dur, inkOn, kindColor, KIND_ICON, level, ProgressStrip, project, Segmented, toneColor,
 } from './kit'
 
 /** Opens the run's context menu at a point. */
@@ -20,6 +20,7 @@ const LiveTip = ({ x, s }: { x: Ctx; s: Span }) => (
   </>
 )
 import { MachineMetrics } from './machines'
+import { Setup } from './setup'
 
 const WINDOW = 15 * 60_000
 const GAP = 16
@@ -237,14 +238,16 @@ function NodeCard({ x, n, m, down, tone, toneLabel, width, open, hoverT, onHover
   )
 }
 
-export function Dashboard({ c, t, s, metrics, range, onRange, paused, onPause, compact, act, say, openNode, onOpenNode }: {
-  c: Colors; t: T; s: StatusView; metrics: MetricsView | undefined; range: Range; onRange: (r: Range) => void
+export function Dashboard({ c, t, locale, s, metrics, range, onRange, paused, onPause, compact, act, say, openNode, onOpenNode, go }: {
+  c: Colors; t: T; locale: string; s: StatusView; metrics: MetricsView | undefined; range: Range; onRange: (r: Range) => void
   paused: boolean; onPause: () => void; compact: boolean
   /** The node whose full panel is open; undefined until someone picks, which opens a lone node. */
   openNode: string | null | undefined; onOpenNode: (host: string | null) => void
   /** Cancels a waiting run or stops a running one; the server re-checks the pid first. */
   act: (what: 'cancel' | 'stop', s: Span) => void
   say: (msg: string) => void
+  /** Opens another tab. */
+  go: (tab: string) => void
 }) {
   const [hoverT, setHoverT] = useState<number | null>(null)
   const [gridW, setGridW] = useState(0)
@@ -256,7 +259,7 @@ export function Dashboard({ c, t, s, metrics, range, onRange, paused, onPause, c
       : { icon: 'Square', label: t('act.stop'), confirm: t('act.stopConfirm'), onPress: () => act('stop', run) }] : []),
     { icon: 'Copy', label: t('menu.copy'), onPress: () => copyText(run.cmd).then(() => say(t('menu.copied')), () => say(t('menu.copyFailed'))) },
   ]
-  const x: Ctx = { c, t, dark: luminance(c.surface0) < 0.2, now: s.now }
+  const x = ctxOf(c, t, locale, s.now)
   const { mac, nodes, spans, hour } = s
   const sit = situation(s)
   const running = spans.filter(r => r.state === 'running')
@@ -288,15 +291,30 @@ export function Dashboard({ c, t, s, metrics, range, onRange, paused, onPause, c
     return machinePanel('Server', n.host, <Pill x={x} tone={isDown(n) ? 'bad' : health(m)} label={isDown(n) ? t('machine.down') : toneLabel(health(m))} />, m, nodeSlots(n), flex)
   }
 
+  const rangePicker = (
+    <Segmented x={x} value={range} onChange={onRange}
+      options={(['3m', '15m', '1h'] as const).map(r => ({ value: r, label: t(`range.${r}`) }))} />
+  )
+
+  // No runner-pool to read: say why and what to do, then this Mac from the daemon's own samples, which need no runner-pool.
+  if (s.error) {
+    return (
+      <View style={{ gap: 20, maxWidth: 1180, width: '100%', alignSelf: 'center' }}>
+        <Setup x={x} error={s.error} compact={compact} go={go} macBelow />
+        <View style={{ alignSelf: 'flex-start' }}>{rangePicker}</View>
+        {machinePanel('Monitor', t('machine.mac'), <Pill x={x} tone={health(metricsOf('mac'))} label={toneLabel(health(metricsOf('mac')))} />, metricsOf('mac'), null)}
+      </View>
+    )
+  }
+
   return (
     <View style={{ gap: 20, maxWidth: 1180, width: '100%', alignSelf: 'center' }}>
-      {s.error ? <Text style={{ color: c.statusDanger }}>{t('error', { msg: s.error })}</Text> : null}
 
       <View style={{ flexDirection: compact ? 'column' : 'row', alignItems: compact ? 'flex-start' : 'center', gap: 12, zIndex: 10 }}>
         <View style={{ flex: compact ? undefined : 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <Icon name={TONE_ICON[sit.tone]} size={22} color={toneColor(c, sit.tone)} />
           <Text style={{ flexShrink: 1, color: c.foreground, fontSize: compact ? 17 : 20, fontWeight: '600', letterSpacing: -0.3, ...NUM }}>
-            {t(`headline.${sit.key}`, { waiting: sit.waiting, free: sit.free, running: sit.running, oldest: dur(x, sit.oldest), host: sit.down })}
+            {t(`headline.${sit.key}`, { waiting: sit.waiting, count: sit.free, running: sit.running, oldest: dur(x, sit.oldest), host: sit.down })}
           </Text>
           {sit.key === 'nodeIdle' ? <Why x={x} text={t('why.nodeIdle')} below /> : null}
         </View>
@@ -308,8 +326,7 @@ export function Dashboard({ c, t, s, metrics, range, onRange, paused, onPause, c
       </View>
 
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
-        <Segmented x={x} value={range} onChange={onRange}
-          options={(['3m', '15m', '1h'] as const).map(r => ({ value: r, label: t(`range.${r}`) }))} />
+        {rangePicker}
         <Pressable accessibilityRole="button" onPress={onPause}
           style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, borderWidth: 1, borderColor: c.border }}>
           <Icon name={paused ? 'Play' : 'Pause'} size={13} color={c.foregroundMuted} />

@@ -6,7 +6,7 @@ import { Pressable, Text, View } from 'react-native'
 import { type PortRow, portListRpc, type Scope, urlOf } from '../shared/ports'
 import { agentSlots, type Group, type MachineId, type Proc, procExplainRpc, procSignalRpc, type Verdict } from '../shared/processes'
 import {
-  type Colors, ContextMenu, dur, LiveToggle, luminance, MachinePicker, menuProps, type MenuItem, NUM, PALETTE, Panel, type Point, pointOf,
+  type Colors, ContextMenu, ctxOf, dur, LiveToggle, MachinePicker, readFailed, menuProps, type MenuItem, NUM, PALETTE, Panel, type Point, pointOf,
   Segmented, Tip, Title, Why,
 } from './kit'
 import { hov, nameOf, Notice, outcomeText, type P, Swatch, VerdictCard } from './processes'
@@ -196,7 +196,7 @@ function Row({ x, r, o, compact, active, onMenu }: { x: P; r: PortRow; o: Owner;
 
 const SCOPE_RANK: Record<Scope, number> = { public: 2, lan: 1, local: 0 }
 
-export function PortsTab({ c, t, compact, arg, go }: TabProps) {
+export function PortsTab({ c, t, locale, compact, arg, go }: TabProps) {
   const [machine, setMachine] = useState<MachineId>('mac')
   const [text, setText] = useState('')
   const [scope, setScope] = useState<'all' | Scope>('all')
@@ -228,7 +228,7 @@ export function PortsTab({ c, t, compact, arg, go }: TabProps) {
   useEffect(() => { // a node taken out of the node file
     if (machine !== 'mac' && q.data && !q.data.nodes.includes(machine)) setMachine('mac')
   }, [machine, q.data])
-  const x: P = { c, t, dark: luminance(c.surface0) < 0.2, now: Date.now(), slot: agentSlots(d?.groups ?? [], PALETTE.length) }
+  const x: P = { ...ctxOf(c, t, locale, Date.now()), slot: agentSlots(d?.groups ?? [], PALETTE.length) }
   const byId = new Map(d?.groups.map(g => [g.id, g]) ?? [])
   const owners = new Map((d?.rows ?? []).map(r => [r.key, ownerOf(x, r, byId)]))
 
@@ -283,7 +283,7 @@ export function PortsTab({ c, t, compact, arg, go }: TabProps) {
   const flags = d ? (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       {d.unattributed ? (
-        <Tip x={x} content={t('ports.why.unattributed', { n: d.unattributed })} align="right">
+        <Tip x={x} content={t('ports.why.unattributed', { count: d.unattributed })} align="right">
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
             <Icon name="EyeOff" size={14} color={c.foregroundMuted} />
             <Text style={{ color: c.foregroundMuted, fontSize: 12, ...NUM }}>{d.unattributed}</Text>
@@ -307,7 +307,7 @@ export function PortsTab({ c, t, compact, arg, go }: TabProps) {
       {!d ? (
         <Text style={{ color: c.foregroundMuted }}>{q.error ? t('error', { msg: (q.error as Error).message }) : t('loading')}</Text>
       ) : d.error ? (
-        <Notice x={x} tone="bad" text={t('procs.offline', { host: d.host, msg: d.error })} onDismiss={() => void q.refetch()} />
+        <Notice x={x} tone="bad" text={readFailed(x, d)} onDismiss={() => void q.refetch()} />
       ) : (
         <>
           <Panel x={x} icon="AppWindow" title={<><Title x={x}>{t('ports.apps')}</Title><Why x={x} text={t('ports.why.apps')} /></>}>

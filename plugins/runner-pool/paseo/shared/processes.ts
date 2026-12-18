@@ -46,6 +46,8 @@ export const procList = z.object({
   host: z.string(),
   online: z.boolean(),
   error: z.string().nullable(),
+  /** The read ran out of time: worth another try, unlike a missing tool. */
+  timedOut: z.boolean().optional(),
   cores: z.number().nullable(),
   memTotal: z.number().nullable(),
   groups: z.array(group),

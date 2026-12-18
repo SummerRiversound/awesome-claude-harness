@@ -54,7 +54,9 @@ export const statusView = z.object({
   /** Running and waiting runs, and runs that ended in the last fifteen minutes. */
   spans: z.array(span),
   hour: z.object({ runs: z.number(), onNode: z.number(), fellBack: z.number(), medianWait: z.number().nullable() }),
-  error: z.string().nullable(),
+  /** Why there is no status: runner-pool not found (`searched`: where it was looked for), or its --status failed
+   * (`detail`: the raw message, shown small under the translated one). */
+  error: z.object({ code: z.enum(['notInstalled', 'statusFailed']), detail: z.string().nullable(), searched: z.array(z.string()) }).nullable(),
 })
 export type StatusView = z.infer<typeof statusView>
 export type LoggedRun = z.infer<typeof logged>

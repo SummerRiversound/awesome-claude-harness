@@ -4,9 +4,10 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { failure } from '../server/fail'
 import {
   containerLogs, controlArgs, controlContainer, docker, DOCKER_DIRS, engineApp, lookup, parseRead, prune, PRUNE, READ, readDocker,
-  removeImage, vetContainer,
+  removeImage, sh, vetContainer,
 } from '../server/docker'
 import {
   dockerView, parseContainers, parseImages, parsePorts, parseSize, parseStats, parseStatus, parseUsage, reclaimedOf,
@@ -150,4 +151,16 @@ test('every action refuses a machine that is not in the node file, before any ss
     else process.env.RUNNER_POOL_NODES = was
     rmSync(dir, { recursive: true })
   }
+})
+
+test('a docker read cut off by its time limit is a timeout, never the section mark "@@"', async () => {
+  const e = await sh('mac', 'echo /usr/bin/docker; echo @@; sleep 5', 300).then(() => null, (err: unknown) => err)
+  assert.ok(e instanceof Error)
+  assert.notEqual(e.message, '@@')
+  assert.equal(failure(e).timedOut, true)
+})
+
+test('a docker read that fails on its own is not a timeout and keeps its last message line', async () => {
+  const e = await sh('mac', 'echo @@; echo "permission denied" >&2; exit 3').then(() => null, (err: unknown) => err)
+  assert.deepEqual(failure(e), { error: 'permission denied', timedOut: false })
 })

@@ -33,7 +33,19 @@ export function luminance(hex: string): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-export interface Ctx { c: Colors; t: T; dark: boolean; now: number }
+/** `locale`: the app's language, for times and numbers (the OS language can differ). */
+export interface Ctx { c: Colors; t: T; dark: boolean; now: number; locale: string }
+export const ctxOf = (c: Colors, t: T, locale: string, now: number): Ctx => ({ c, t, dark: luminance(c.surface0) < 0.2, now, locale })
+/** A clock time in the app's language: "16:30" or "4:30 PM". */
+export const clock = (x: Pick<Ctx, 'locale'>, ms: number, seconds = false) =>
+  new Date(ms).toLocaleTimeString(x.locale, { hour: '2-digit', minute: '2-digit', ...(seconds ? { second: '2-digit' } : {}) })
+/** A day of the year in the app's language, without the year: "12/3", "3.12.", "12月3日". */
+export const day = (x: Pick<Ctx, 'locale'>, ms: number) => new Date(ms).toLocaleDateString(x.locale, { month: 'numeric', day: 'numeric' })
+/** This Mac in the app's language, else the node's ssh host. */
+export const machineName = (x: Pick<Ctx, 't'>, machine: string) => (machine === 'mac' || machine === 'local' ? x.t('machine.mac') : machine)
+/** Why a machine's read failed, in the app's language: a timeout as such, anything else with its raw message. */
+export const readFailed = (x: Pick<Ctx, 't'>, d: { machine: string; error: string | null; timedOut?: boolean }) =>
+  d.timedOut ? x.t('read.slow', { host: machineName(x, d.machine) }) : x.t('procs.offline', { host: machineName(x, d.machine), msg: d.error ?? '' })
 export const kindColor = (x: Ctx, k: Kind) => KIND_COLOR[k][x.dark ? 1 : 0]
 export const inkOn = (bg: string) => (luminance(bg) > 0.4 ? '#191919' : '#ffffff')
 export const dur = (x: Ctx, sec: number) => { const [u, n] = duration(sec); return x.t(`d.${u}`, { n }) }
@@ -173,7 +185,7 @@ export function progressText(x: Ctx, s: Span): string | null {
   if (!p) return null
   if (p.basis === 'time' && s.eta?.over) return null // past its usual time, a percentage of it says nothing
   const pct = Math.floor(p.pct * 100)
-  return p.basis === 'files' ? x.t('progress.files', { done: p.done?.toLocaleString(), total: p.total?.toLocaleString(), pct }) : x.t(`progress.${p.basis}`, { pct })
+  return p.basis === 'files' ? x.t('progress.files', { done: p.done?.toLocaleString(x.locale), total: p.total?.toLocaleString(x.locale), pct }) : x.t(`progress.${p.basis}`, { pct })
 }
 
 /** A 3 px bar along the bottom of a running slot: solid for progress read from the run's output, faint for a time guess. */
@@ -205,7 +217,7 @@ export function RunTip({ x, s }: { x: Ctx; s: Span }) {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <KindBadge x={x} kind={s.kind} size={20} />
         <Text style={{ color: x.c.foreground, fontSize: 13, fontWeight: '600' }}>{x.t(`kind.${s.kind}`)}</Text>
-        {s.tokens ? <Text style={{ color: x.c.foregroundMuted, fontSize: 12 }}>{x.t('tip.slots', { n: s.tokens })}</Text> : null}
+        {s.tokens ? <Text style={{ color: x.c.foregroundMuted, fontSize: 12 }}>{x.t('tip.slots', { count: s.tokens })}</Text> : null}
       </View>
       {project(s.cwd) ? <Text numberOfLines={1} style={{ color: x.c.foreground, fontSize: 12 }}>{project(s.cwd)}</Text> : null}
       <Text style={{ color: x.c.foregroundMuted, fontSize: 12, ...NUM }}>{[where, ...timing].filter(Boolean).join(' · ')}</Text>
@@ -218,7 +230,7 @@ export function RunTip({ x, s }: { x: Ctx; s: Span }) {
             <Icon name="Timer" size={12} color={s.eta?.over ? x.c.statusWarning : x.c.foreground} />
             <Text style={{ flexShrink: 1, color: s.eta?.over ? x.c.statusWarning : x.c.foreground, fontSize: 12, ...NUM }}>{etaText(x, s)}</Text>
           </View>
-          <Text style={{ marginLeft: 18, color: x.c.foregroundMuted, fontSize: 11 }}>{x.t(`eta.basis.${s.eta?.basis ?? 'none'}`, { n: s.eta?.n ?? 0 })}</Text>
+          <Text style={{ marginLeft: 18, color: x.c.foregroundMuted, fontSize: 11 }}>{x.t(`eta.basis.${s.eta?.basis ?? 'none'}`, { count: s.eta?.n ?? 0 })}</Text>
         </View>
       ) : null}
       {progressText(x, s) ? (
@@ -268,8 +280,10 @@ export const fmtBytes = (b: number) => {
 /** Severity of a share against two thresholds. */
 export const level = (v: number | null | undefined, warn: number, bad: number): Tone => (v == null || v < warn ? 'good' : v < bad ? 'warn' : 'bad')
 
-export function Segmented<V extends string>({ x, options, value, onChange }: {
+export function Segmented<V extends string>({ x, options, value, onChange, tall }: {
   x: Ctx; options: { value: V; label: string; icon?: string }[]; value: V; onChange: (v: V) => void
+  /** Buttons at least 36 px high, for a row a finger presses (the screen's tabs). */
+  tall?: boolean
 }) {
   return (
     <View style={{ flexDirection: 'row', padding: 2, borderRadius: 8, backgroundColor: x.c.surface2 }}>
@@ -277,10 +291,10 @@ export function Segmented<V extends string>({ x, options, value, onChange }: {
         const on = o.value === value
         return (
           <Pressable key={o.value} accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => onChange(o.value)}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6,
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: tall ? 12 : 10, paddingVertical: 4, minHeight: tall ? 36 : undefined, borderRadius: 6,
               backgroundColor: on ? x.c.surface0 : 'transparent', borderWidth: on ? 1 : 0, borderColor: x.c.border }}>
             {o.icon ? <Icon name={o.icon} size={13} color={on ? x.c.foreground : x.c.foregroundMuted} /> : null}
-            <Text style={{ color: on ? x.c.foreground : x.c.foregroundMuted, fontSize: 12, fontWeight: on ? '600' : '400' }}>{o.label}</Text>
+            <Text numberOfLines={1} style={{ color: on ? x.c.foreground : x.c.foregroundMuted, fontSize: tall ? 13 : 12, fontWeight: on ? '600' : '400' }}>{o.label}</Text>
           </Pressable>
         )
       })}
@@ -354,7 +368,7 @@ export function Chart({ x, times, layers, max = 1, height = 72, hoverT, onHover,
               backgroundColor: x.c.surface2, borderColor: x.c.border, borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5, gap: 2,
               boxShadow: '0 4px 14px rgba(0,0,0,0.25)', zIndex: 5,
             }}>
-              <Text style={{ color: x.c.foregroundMuted, fontSize: 11, ...NUM }}>{stamp ? stamp(times[i]) : new Date(times[i]).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</Text>
+              <Text style={{ color: x.c.foregroundMuted, fontSize: 11, ...NUM }}>{stamp ? stamp(times[i]) : clock(x, times[i], true)}</Text>
               {layers.map(l => (
                 <View key={l.label} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <View style={{ width: 8, height: 8, borderRadius: 2, backgroundColor: l.color }} />
