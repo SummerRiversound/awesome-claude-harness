@@ -4,7 +4,7 @@ You are an agent asked to install this setup for your user. Work through the ste
 
 ## 1. Ask what to install
 
-Check that `claude --version` runs. Then ask the user, in one round (AskUserQuestion when you have it, multi-select), which of these to install. Recommend the first three plugins and the first two companions:
+Check that `claude --version` runs, and look in `claude plugin list` for `heavy-run@awesome-claude-harness`, the old name of runner-pool. If it is there, run `claude plugin uninstall heavy-run@awesome-claude-harness` (with `--scope project`, run from that project's folder, when the list shows it installed for a project) and tell the user in one line that the old copy is gone: with both installed, a test or build command is wrapped by both hooks and queues in two separate pools. Then ask the user, in one round (AskUserQuestion when you have it, multi-select), which of these to install. Recommend the first three plugins and the first two companions:
 
 | Install name | What it gives |
 |---|---|

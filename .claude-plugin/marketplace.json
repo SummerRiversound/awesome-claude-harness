@@ -1,6 +1,6 @@
 {
   "name": "awesome-claude-harness",
-  "description": "A working Claude Code setup: review gate, retrospectives, reference-first design, goal trees and plain-language reports.",
+  "description": "A working Claude Code setup: parallel sessions that share the CPU (runner-pool), your GitHub reviews in a drawer (Review Inbox), a review gate before a PR goes ready, retrospectives, reference-first design, goal trees and plain-language reports.",
   "owner": {
     "name": "SummerRiversound",
     "url": "https://github.com/SummerRiversound"
@@ -42,6 +42,7 @@
         "planning",
         "goals",
         "milestones",
+        "roadmap",
         "agent-skill"
       ]
     },
@@ -54,8 +55,10 @@
       "description": "Make AI-written analysis and report docs easy for humans to read and share (fights AI verbosity and slop).",
       "category": "productivity",
       "tags": [
-        "writing",
+        "documentation",
+        "technical-writing",
         "reports",
+        "ai-slop",
         "agent-skill"
       ]
     },
