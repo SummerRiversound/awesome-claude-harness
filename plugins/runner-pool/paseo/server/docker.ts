@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { failure } from './fail'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -38,8 +39,12 @@ const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 export async function sh(machine: MachineId, script: string, timeout = 20_000): Promise<string> {
   const [cmd, args] = machine === 'mac' ? ['/bin/sh', ['-c', script]] : ['ssh', [...SSH, hostOf(machine), `sh -c ${shq(script)}`]]
   return new Promise((resolve, reject) =>
-    execFile(cmd, args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (err, out, errOut) =>
-      (err ? reject(new Error((errOut || out || err.message).trim().split('\n').pop()?.slice(0, 200) || err.message)) : resolve(out))))
+    execFile(cmd, args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (err, out, errOut) => {
+      if (!err) return resolve(out)
+      // The last line that says something: a read cut short ends on a section mark ('@@'), which says nothing.
+      const line = (errOut || out || '').split('\n').map(l => l.trim()).filter(l => l && l !== '@@').pop()
+      reject(Object.assign(new Error(line?.slice(0, 200) || err.message), { killed: err.killed }))
+    }))
 }
 
 /** Words that may follow "$D" in a command: fixed verbs, flags and validated hex ids only. */
@@ -73,11 +78,11 @@ export function parseRead(text: string): Pick<DockerView, 'engine' | 'version' |
 }
 
 export async function readDocker({ machine }: { machine: MachineId }): Promise<DockerView> {
-  const base = { machine, host: machine === 'mac' ? 'this Mac' : machine, app: machine === 'mac' ? engineApp() : null, nodes: nodeHosts() }
+  const base = { machine, host: machine, app: machine === 'mac' ? engineApp() : null, nodes: nodeHosts() }
   try {
-    return { ...base, online: true, error: null, ...parseRead(await sh(machine, READ, 30_000)) }
+    return { ...base, online: true, error: null, timedOut: false, ...parseRead(await sh(machine, READ, 30_000)) }
   } catch (e) {
-    return { ...base, online: false, error: (e as Error).message, engine: 'missing', version: null, bin: null, containers: [], images: [], usage: [] }
+    return { ...base, online: false, ...failure(e), engine: 'missing', version: null, bin: null, containers: [], images: [], usage: [] }
   }
 }
 

@@ -1,11 +1,12 @@
 {
   "name": "paseo-runner-pool",
   "private": true,
-  "version": "0.12.1",
+  "version": "0.13.0",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
     "OVERVIEW.*.md",
+    "assets/",
     "index.client.ts",
     "index.client.tsx",
     "index.server.ts",
@@ -29,7 +30,7 @@
     "@types/node": "^24.0.0",
     "tsx": "^4.20.0"
   },
-  "description": "How the Claude sessions on this machine share CPU through runner-pool: tokens in use, the queue, the remote nodes, and recent runs.",
+  "description": "Keep many Claude Code sessions from freezing your computer: see runner-pool's shared check slots, its queue and remote nodes, plus which agent is using the CPU, ports and Docker.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/SummerRiversound/awesome-claude-harness.git",

@@ -9,7 +9,7 @@ import {
 } from '../shared/docker'
 import type { MachineId } from '../shared/processes'
 import {
-  type Ctx, ContextMenu, dur, fmtBytes, LiveToggle, luminance, MachinePicker, menuProps, type MenuItem, Meter, NUM, PALETTE, Panel, Pill,
+  type Ctx, ContextMenu, ctxOf, dur, fmtBytes, LiveToggle, machineName, MachinePicker, readFailed, menuProps, type MenuItem, Meter, NUM, PALETTE, Panel, Pill,
   type Point, pointOf, Tip, Title, type Tone, toneColor, Why,
 } from './kit'
 import { ArmButton, hov, Notice, type P } from './processes'
@@ -117,11 +117,11 @@ function Project({ x, id, list, open, onToggle, children }: { x: Ctx; id: string
   )
 }
 
-const stamp = (line: string) => {
+const stamp = (x: Ctx, line: string) => {
   const m = line.match(/^(\d{4}-\d\d-\d\dT[\d:.]+Z)\s?(.*)$/)
   if (!m) return { at: '', text: line }
   const d = new Date(m[1])
-  return { at: Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }), text: m[2] }
+  return { at: Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString(x.locale, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }), text: m[2] }
 }
 
 function SmallButton({ x, icon, label, onPress }: { x: Ctx; icon: string; label: string; onPress: () => void }) {
@@ -150,12 +150,12 @@ function Logs({ x, machine, c, onClose }: { x: Ctx; machine: MachineId; c: Conta
         </View>
       )}>
       <Text style={{ color: x.c.foregroundMuted, fontSize: 12 }}>
-        {q.isFetching && !q.data ? x.t('docker.logs.loading') : q.data?.error ? x.t('docker.out.failed', { msg: q.data.error }) : x.t('docker.logs.last', { n: lines.length })}
+        {q.isFetching && !q.data ? x.t('docker.logs.loading') : q.data?.error ? x.t('docker.out.failed', { msg: q.data.error }) : x.t('docker.logs.last', { count: lines.length })}
       </Text>
       <ScrollView ref={box as never} onContentSizeChange={() => box.current?.scrollToEnd({ animated: false })} style={{ maxHeight: 360, borderRadius: 8, borderWidth: 1, borderColor: x.c.border, backgroundColor: x.c.surface0 }} contentContainerStyle={{ padding: 10, gap: 1 }}>
         {lines.length === 0 && q.data ? <Text style={{ color: x.c.foregroundMuted, fontSize: 12 }}>{x.t('docker.logs.empty')}</Text> : null}
         {lines.map((l, i) => {
-          const s = stamp(l)
+          const s = stamp(x, l)
           return (
             <Text key={i} selectable style={{ color: x.c.foreground, fontSize: 11, lineHeight: 16, fontFamily: 'Menlo' }}>
               {s.at ? <Text style={{ color: x.c.foregroundMuted }}>{`${s.at}  `}</Text> : null}{s.text}
@@ -243,7 +243,7 @@ function Images({ x, images, compact, menuId, onMenu }: { x: Ctx; images: Image[
   const by = (key: ImgKey) => setSort(s => (s.key === key ? { key, desc: !s.desc } : { key, desc: key === 'size' || key === 'used' }))
   return (
     <Panel x={x} icon="Layers" flex title={<Title x={x}>{x.t('docker.images.title')}</Title>}
-      right={<Text style={{ color: x.c.foregroundMuted, fontSize: 12, ...NUM }}>{x.t('docker.images.count', { n: images.length, size: fmtBytes(images.reduce((n, i) => n + i.size, 0)) })}</Text>}>
+      right={<Text style={{ color: x.c.foregroundMuted, fontSize: 12, ...NUM }}>{x.t('docker.images.count', { count: images.length, size: fmtBytes(images.reduce((n, i) => n + i.size, 0)) })}</Text>}>
       <View style={{ gap: 2 }}>
         <View style={{ flexDirection: 'row', gap: 12, paddingHorizontal: 8, paddingBottom: 6, borderBottomWidth: 1, borderColor: x.c.border }}>
           {IMG_COLS.filter(col => !compact || col.key !== 'since').map(col => {
@@ -291,7 +291,7 @@ function EnginePill({ x, d, starting }: { x: Ctx; d: DockerView; starting: boole
 
 type Menu = { kind: 'ctr'; c: Container; at: Point } | { kind: 'img'; im: Image; at: Point }
 
-export function DockerTab({ c, t, compact, arg, go }: TabProps) {
+export function DockerTab({ c, t, locale, compact, arg, go }: TabProps) {
   const [machine, setMachine] = useState<MachineId>('mac')
   const [paused, setPaused] = useState(false)
   const [menu, setMenu] = useState<Menu | null>(null)
@@ -326,7 +326,7 @@ export function DockerTab({ c, t, compact, arg, go }: TabProps) {
     if (machine !== 'mac' && q.data && !q.data.nodes.includes(machine)) setMachine('mac')
   }, [machine, q.data])
   useEffect(() => { if (d?.engine === 'running') setStartedAt(0) }, [d?.engine])
-  const x: P = { c, t, dark: luminance(c.surface0) < 0.2, now: Date.now(), slot: new Map() }
+  const x: P = { ...ctxOf(c, t, locale, Date.now()), slot: new Map() }
 
   const say = (r: ActOutput, ok: string, name = '') => {
     const text = r.outcome === 'done' ? ok : r.outcome === 'failed' ? t('docker.out.failed', { msg: r.error ?? '' }) : t(`docker.out.${r.outcome}`, { name })
@@ -404,12 +404,12 @@ export function DockerTab({ c, t, compact, arg, go }: TabProps) {
       {!d ? (
         <Text style={{ color: c.foregroundMuted }}>{q.error ? t('error', { msg: (q.error as Error).message }) : t('loading')}</Text>
       ) : d.error ? (
-        <Notice x={x} tone="bad" text={t('procs.offline', { host: d.host, msg: d.error })} onDismiss={() => void q.refetch()} />
+        <Notice x={x} tone="bad" text={readFailed(x, d)} onDismiss={() => void q.refetch()} />
       ) : d.engine !== 'running' ? (
         <Panel x={x} icon="Container" title={<Title x={x}>{t(`docker.engine.${d.engine}`)}</Title>}>
           <Text style={{ color: c.foreground, fontSize: 13 }}>
             {d.engine === 'missing' ? t('docker.missingLine') : t('docker.stoppedLine')}
-            {d.engine === 'stopped' && machine !== 'mac' ? ` ${t('docker.nodeStopped', { host: d.host })}` : ''}
+            {d.engine === 'stopped' && machine !== 'mac' ? ` ${t('docker.nodeStopped', { host: machineName(x, machine) })}` : ''}
           </Text>
           {d.engine === 'stopped' && machine === 'mac' ? (
             d.app ? (

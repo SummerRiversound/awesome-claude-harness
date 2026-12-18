@@ -136,7 +136,7 @@ async function sampleNode(p: Probe, now: number) {
  * again on each tick, so an added node shows without a restart.
  */
 export function startSampler() {
-  const mac = new Probe('mac', 'this Mac')
+  const mac = new Probe('mac', 'localhost')
   let nodes = new Map<string, Probe>()
   const sample = (p: Probe, now: number, read: (p: Probe, now: number) => Promise<void>) => {
     if (p.busy) return

@@ -1,58 +1,44 @@
 # Runner Pool
 
-Zeigt, wie sich die Claude-Code-Sitzungen auf diesem Rechner über das Plugin runner-pool dessen CPU teilen.
+Wenn mehrere Claude-Code-Sitzungen gleichzeitig Tests, Typprüfungen und Builds starten, nimmt sich jede so viele Kerne wie möglich: Der Rechner hängt, Tests laufen in Timeouts, die Sitzungen versuchen es erneut, und es wird schlimmer. Das Claude-Code-Plugin runner-pool behebt das, indem es diese Befehle in eine Warteschlange stellt, damit sie sich die Kerne teilen, und große Checks an andere Rechner schickt, die du per ssh erreichst (seine Nodes).
 
-## So funktioniert es
+Dieses Plugin zeigt diese Aufteilung in Paseo: welche Läufe die Check-Slots auf diesem Mac und auf jedem Node belegen, was in der Warteschlange wartet und wann es voraussichtlich startet, und wie die Läufe der letzten Woche verliefen. Die Tabs Prozesse, Ports & Dienste und Docker sowie CPU und Speicher dieses Macs funktionieren auch ohne runner-pool.
 
-Die Daemon-Seite misst diesen Mac und jeden Node alle fünf Sekunden, solange die Diagramme der Ansicht gelesen werden, und alle 30 Sekunden, sobald sie eine Minute lang niemand gelesen hat. Jeder Node wird über seine eigene, dauerhaft offene ssh-Verbindung gelesen (etwa 50 ms pro Lesevorgang), unabhängig von den anderen, sodass ein langsamer oder nicht erreichbarer Node keinen der anderen aufhält.
-
-Die Daemon-Seite führt `runner-pool --status --json` aus und liest das Laufprotokoll, das runner-pool in `~/.cache/runner-pool/runs.jsonl` führt: alle fünf Sekunden, solange die Ansicht geöffnet ist, und alle 15 Sekunden allein für die Zeile in der Seitenleiste; Lesevorgänge innerhalb von drei Sekunden teilen sich einen Lauf.
+![Die Übersicht: zwei wartende Läufe, Slots und Diagramme dieses Macs, zwei Nodes mit vollen Slots und die Warteschlange mit dem voraussichtlichen Start jedes Laufs](https://raw.githubusercontent.com/SummerRiversound/awesome-claude-harness/runner-pool-paseo-v0.13.0/plugins/runner-pool/paseo/assets/overview.png)
 
 ## Einrichtung
 
-Braucht das Claude-Code-Plugin runner-pool aus awesome-claude-harness auf dem Daemon-Rechner (macOS oder Linux).
-
-Nodes sind die anderen Computer, an die runner-pool große Checks schickt, beliebig viele: Ein Desktop und zwei Laptops können alle angehängt sein. Sie stehen in `~/.config/runner-pool/nodes` (`RUNNER_POOL_NODES` verweist auf einen anderen Ort), je einer pro Zeile als `<ssh host> [slots=N] [workers=N]`; `runner-pool --add-node <ssh host>` fügt einen hinzu. Das Plugin liest diese Datei bei jeder Messung neu, sodass ein hinzugefügter oder entfernter Node ohne Neustart erscheint.
+- Das Claude-Code-Plugin [runner-pool](https://github.com/SummerRiversound/awesome-claude-harness/tree/main/plugins/runner-pool) auf dem Rechner, auf dem der Paseo-Daemon läuft, mit Python 3. Seine eigene Einrichtung hebt das Bash-Zeitlimit von Claude Code an (`BASH_MAX_TIMEOUT_MS`), damit ein wartender Lauf warten und trotzdem fertig werden kann.
+- Der Paseo-Daemon auf macOS. Nodes laufen unter Linux.
+- Es reiht ein, was Claude-Code-Sitzungen ausführen, über einen Claude-Code-Hook. Befehle anderer Agenten wie Codex gehen nicht durch die Warteschlange, erscheinen aber im Tab Prozesse.
+- Das Plugin sucht runner-pool im Plugin-Cache von Claude Code (unter `CLAUDE_CONFIG_DIR`, falls gesetzt, sonst unter `~/.claude`) oder im PATH. Anderswo installiert, setze `RUNNER_POOL_BIN` auf seinen Pfad. Findet es runner-pool nicht, sagt die Übersicht, wie du es bekommst und wo gesucht wurde.
+- Nodes stehen in `~/.config/runner-pool/nodes` (`RUNNER_POOL_NODES` zeigt woandershin), einer pro Zeile als `<ssh-Host> [slots=N] [workers=N]`; `runner-pool --add-node <ssh-Host>` fügt einen hinzu. Das Plugin liest diese Datei bei jeder Messung neu, ein hinzugefügter oder entfernter Node erscheint also ohne Neustart.
 
 ## Was es zeigt
 
-In der Sprache der App: English, 한국어, 日本語, 简体中文, 繁體中文, Español, Português (Brasil), Deutsch oder Français. Fahre über einen Balken oder Slot (auf Touch-Geräten: tippe darauf), um Projekt, Befehl, Wartezeit, Laufzeit und Ergebnis zu sehen.
+Alles in der Sprache der App: English, 한국어, 日本語, 简体中文, 繁體中文, Español, Português (Brasil), Deutsch oder Français. Fahre über einen Balken oder Slot (oder tippe darauf) für Projekt, Befehl, Wartezeit, Laufzeit und Ergebnis.
 
-- Ein Satz oben, der sagt, was gerade zählt, etwa Läufe, die warten, während Node-Slots frei sind, oder welcher Node nicht antwortet.
-- Vier Zahlen: laufend, wartend, die typische Wartezeit und der Anteil der Läufe auf den Nodes in der letzten Stunde.
-- Das Panel dieses Macs: CPU, Speicher, Swap und Festplatte jetzt (tippe auf eines für Balken pro Kern, die Speicheraufteilung, Swap oder das Volume), die Check-Slots, gefüllt mit den Läufen, die sie belegen, sowie CPU und Speicher über 3 Minuten, 15 Minuten oder eine Stunde. Zeigt man auf ein Diagramm, wandert ein Fadenkreuz durch alle und nennt die Werte dieses Zeitpunkts.
-- Eine kompakte Karte pro Node nach seinem ssh-Host, bis zu vier nebeneinander (eine auf dem Telefon): sein Zustand, CPU und Speicher jetzt, seine Check-Slots (fahre über einen Slot für den Lauf, Rechtsklick oder gedrückt halten zum Abbrechen oder Stoppen) und die CPU über den gewählten Zeitraum; ein Node, der nicht antwortet, sagt das. Drücke eine Karte, um das vollständige Panel dieses Nodes wie beim Mac unter ihrer Zeile zu öffnen; drücke sie erneut zum Schließen. Ein einzelner Node öffnet sich von selbst.
-- Die Warteschlange der Reihe nach, die Wartezeit jedes Laufs als Balken und wann er starten dürfte: eine Spanne, geschätzt daraus, wie lange die Läufe vor ihm üblicherweise dauern (derselbe Befehl in diesem Projekt, sonst dieselbe Art dort, sonst dieselbe Art irgendwo), und daraus, welche Tokens und Node-Slots zuerst frei werden, wobei die Slots aller antwortenden Nodes als ein Pool zählen. Ein laufender Slot zeigt seine Restzeit auf dieselbe Weise; fahre darüber, um zu sehen, worauf die Schätzung beruht. Ein dünner Streifen am unteren Rand eines laufenden Slots zeigt den Fortschritt: durchgezogen, wenn die Ausgabe es hergibt (der Prozentwert von pytest oder bei vitest die fertigen Testdateien im Verhältnis zu den Dateien, die der Lauf umfasst, gelesen aus der Datei, in die der Befehl seine Ausgabe schreibt), blass, wenn es nur die bisherige Zeit im Verhältnis zur üblichen Zeit ist. Bei einem vitest-Lauf fügt runner-pool neben den eigenen Reportern des Laufs einen eigenen stillen Reporter hinzu, der fertige Testdateien zählt, egal welchen Reporter die Sitzung sieht; ein Lauf, dessen Reporter es nicht erkennen kann (seine Konfiguration setzt sie, oder er startet über pnpm oder yarn), zeigt den zeitbasierten Streifen.
-- Die letzten fünfzehn Minuten pro Rechner: eine gepunktete Linie für die Wartezeit jedes Laufs, dann ein Balken für den Lauf selbst, rot umrandet, wenn er fehlgeschlagen ist.
-- Rechtsklick oder gedrückt halten auf einem wartenden Lauf in der Warteschlange (oder auf seiner Schaltfläche ⋯) bricht ihn ab, auf einem laufenden Slot stoppt es ihn; beides fragt zweimal nach. Das Plugin prüft in diesem Moment noch einmal, dass der Prozess noch dieser Lauf ist, dir gehört und ein runner-pool-Wrapper ist, bevor es etwas sendet.
+**Übersicht**
 
-Der Tab Läufe liest das ganze Laufprotokoll (bis zu einer Woche) alle 30 Sekunden, solange er geöffnet ist:
+- Ein Satz oben sagt, was gerade zählt, etwa wartende Läufe bei freien Node-Slots oder welcher Node nicht antwortet, dazu die typische Wartezeit und der Anteil der Läufe auf Nodes in der letzten Stunde.
+- Dieser Mac: CPU, Speicher, Swap und Festplatte jetzt (eins antippen für Balken pro Kern, die Aufteilung des Speichers, Swap oder das Volume), die von Läufen belegten Check-Slots sowie CPU und Speicher über 3 Minuten, 15 Minuten oder eine Stunde.
+- Eine Karte pro Node: Zustand, CPU und Speicher, Slots und CPU über den gewählten Zeitraum. Ein Klick auf die Karte öffnet das volle Panel dieses Nodes.
+- Die Warteschlange der Reihe nach, wie lange jeder Lauf schon wartet und wann er voraussichtlich startet: ein Bereich aus der üblichen Dauer der Läufe davor und den Slots, die zuerst frei werden. Ein laufender Slot zeigt seine Restzeit genauso, und ein dünner Streifen zeigt den Fortschritt (aus dem Prozentwert von pytest oder den fertigen Testdateien von vitest, wenn die Ausgabe es verrät, sonst aus der üblichen Dauer).
+- Die letzten fünfzehn Minuten pro Rechner: eine gepunktete Linie für die Wartezeit jedes Laufs, dann ein Balken für den Lauf, rot umrandet, wenn er fehlschlug.
+- Rechtsklick oder langes Drücken auf einen wartenden Lauf bricht ihn ab, auf einen laufenden Slot stoppt ihn. Beides fragt zweimal nach, und das Plugin prüft vor dem Senden erneut, dass der Prozess noch dieser Lauf ist, dir gehört und ein runner-pool-Wrapper ist.
 
-- Filter nach Rechner (dieser Mac oder ein Node), Art, Ergebnis und Projekt sowie eine Suche über Befehl, Projekt und Notiz; jedes Diagramm und jede Liste folgt ihnen.
-- Läufe pro Zeitabschnitt, nach Rechner aufgeteilt (dieser Mac in Grau, jeder Node in seiner eigenen Farbe in der Reihenfolge der Node-Datei), die Wartezeit p50 und p90 sowie Fehlschläge, mit einem gemeinsamen Fadenkreuz über die drei Diagramme.
-- Laufzeit und Wartezeit pro Art und pro Projekt (sortierbar) und die längsten Wartezeiten.
-- Jeder Lauf in einer sortierbaren Tabelle; drücke einen für seinen vollständig protokollierten Befehl, Ordner, Notiz und Zeiten und kopiere den Befehl.
+**Läufe**: das ganze Lauf-Log (bis zu einer Woche) mit Filtern nach Rechner, Art, Ergebnis und Projekt und einer Suche über Befehl, Projekt und Notiz. Läufe pro Zeitabschnitt nach Rechner, Wartezeit p50 und p90, Fehlschläge, Laufzeit und Wartezeit pro Art und pro Projekt, die längsten Wartezeiten und jeder Lauf in einer sortierbaren Tabelle mit vollem Befehl.
 
-Der Verlauf der letzten zehn Minuten wird vom Daemon aus den Messungen aufgebaut und beginnt daher nach einem Neustart leer.
+![Der Tab Läufe: Läufe pro halbe Stunde nach Rechner, Wartezeiten und Fehlschläge, dann nach Art, nach Projekt und die längsten Wartezeiten](https://raw.githubusercontent.com/SummerRiversound/awesome-claude-harness/runner-pool-paseo-v0.13.0/plugins/runner-pool/paseo/assets/runs.png)
 
-Der Tab Prozesse zeigt die Prozesse dieses Macs oder eines Nodes (gewählt über seinen ssh-Host), alle fünf Sekunden gelesen, solange der Tab geöffnet ist:
+**Prozesse**: wer CPU und Speicher dieses Macs oder eines Nodes nutzt, aufgeteilt nach Paseo-Agent (die `PASEO_AGENT_ID` in der Umgebung eines Prozesses oder seines Elternprozesses; nur diese ID wird gelesen), runner-pool-Lauf, Paseo, dem System und dem Rest. Das Menü eines Prozesses erklärt, was er ist, und kann ihn stoppen (TERM, dann KILL, wenn TERM ignoriert wurde), jeweils mit Bestätigung; Prozesse von Paseo, vom System und von anderen Benutzern lassen sich nicht stoppen. Ein Lauf, dessen Wrapper beendet ist, dessen Test- oder Build-Prozesse aber weiterlaufen, erscheint als Überbleibsel, mit einem Knopf, der sie stoppt.
 
-- Wer die CPU und den Speicher nutzt, als zwei Balken, aufgeteilt nach Paseo-Agent (die `PASEO_AGENT_ID` in der Umgebung eines Prozesses oder seines Elternprozesses; nur diese ID wird gelesen), runner-pool-Lauf (seine Art und sein Projekt sowie der Agent, der ihn gestartet hat), Paseo, das Betriebssystem und den Rest. Fahre über einen Teil für seine größten Prozesse; drücke darauf, um die Tabelle zu filtern.
-- Die Prozesse: sortierbare Spalten, Suche nach Name, Befehl oder PID, Filter-Chips, 50 Zeilen auf einmal.
-- Das Menü eines Prozesses (drücken, Rechtsklick oder lang drücken): was er ist (sein Besitzer, ob er gerade startet, einen Lastsprung hat, die ganze Zeit ausgelastet ist oder Speicher hält und ob er den Baum seines Agents verlassen hat), Stoppen mit TERM und erzwungenes Stoppen mit KILL, sobald TERM ignoriert wurde. Jedes fragt nach Bestätigung; Paseo selbst, das System und die Prozesse anderer Benutzer lassen sich nicht stoppen. Der Daemon prüft in diesem Moment noch einmal, dass die PID noch derselbe Prozess ist.
-- Ein Lauf, dessen runner-pool-Wrapper beendet ist, dessen Test- oder Build-Prozesse aber noch laufen, erscheint als übrig, mit einer Schaltfläche, die sie stoppt.
+**Ports & Dienste**: was auf diesem Mac oder einem Node lauscht, gruppiert danach, für wen es arbeitet, und wer jeden Port erreichen kann. Container-Ports nennen den Container, und ein Port, den runner-pool per ssh zwischen diesem Mac und einem Node weiterleitet, ist auf beiden Seiten markiert. Das Menü eines Ports öffnet oder kopiert `localhost:<Port>` oder stoppt den Prozess.
 
-Der Tab Ports & Dienste zeigt, was auf diesem Mac oder einem Node lauscht, alle fünf Sekunden gelesen, solange der Tab geöffnet ist:
+**Docker**: Container nach Compose-Projekt mit Zustand, Ports, CPU, Speicher und Laufzeit; Logs, Starten, Stoppen, Neustarten und Entfernen; Speicherbelegung mit dem, was sich freigeben lässt, Entfernen gestoppter Container oder unbenannter Images und Images nach Größe. Volumes werden nie angefasst, und nichts führt `prune -a` aus. Ist die Engine auf diesem Mac aus, öffnet ein Knopf Docker, OrbStack oder Rancher Desktop.
 
-- Laufende Apps: jeder Listener nach dem gruppiert, für den er arbeitet (Agent, runner-pool-Lauf, Container, Paseo, das System), seine Ports als Chips, gefärbt danach, wer sie erreichen kann (jede Schnittstelle, eine Schnittstelle oder nur dieser Rechner).
-- Jeder Port in einer sortierbaren Tabelle mit Suche und Bereichsfilter; IPv4- und IPv6-Bindungen eines Prozesses sind eine Zeile. Der veröffentlichte Port eines Containers nennt den Container; ein Port, den runner-pool per ssh zwischen diesem Mac und einem Node weiterleitet, ist auf beiden Seiten markiert.
-- Das Menü eines Ports: `localhost:<port>` öffnen oder kopieren, was der Prozess ist, und ihn stoppen, mit derselben Bestätigung und denselben Prüfungen wie im Tab Prozesse.
+## Was es liest und sendet
 
-Der Tab Docker zeigt die Container, den Speicherverbrauch und die Images dieses Macs oder eines Nodes, alle zehn Sekunden, solange er geöffnet ist:
+Die Daemon-Seite führt `runner-pool --status --json` aus und liest das Lauf-Log von runner-pool in `~/.cache/runner-pool/runs.jsonl`, alle fünf Sekunden bei offenem Bildschirm und alle 15 Sekunden nur für die Zeile in der Seitenleiste. Sie misst diesen Mac und jeden Node alle fünf Sekunden, solange die Diagramme angesehen werden, sonst alle 30 Sekunden, jeden Node über seine eigene offen gehaltene ssh-Verbindung, sodass ein langsamer Node keinen anderen bremst. Der Verlauf der Diagramme liegt im Speicher des Daemons und beginnt nach einem Neustart leer.
 
-- Container nach Compose-Projekt gruppiert (Testcontainers und von Hand gestartete getrennt), mit Zustand, Image, veröffentlichten Ports (drücke einen, um ihn unter Ports zu sehen), CPU, Speicher und Laufzeit.
-- Das Menü eines Containers: Logs (letzte 200 Zeilen, kopieren, aktualisieren), starten, stoppen, neu starten, einen gestoppten entfernen; der Daemon prüft in diesem Moment, dass die ID noch den Container bezeichnet, den du gesehen hast.
-- Speicherverbrauch pro Art mit dem, was sich freiräumen lässt, Entfernen gestoppter Container oder Images ohne Tag und die Images nach Größe, mit markierten Images ohne Tag. Volumes werden nie angefasst, und nichts führt `prune -a` aus.
-- Ist die Engine auf diesem Mac aus, öffnet eine Schaltfläche Docker, OrbStack oder Rancher Desktop, was davon installiert ist. `docker` wird im PATH und an den üblichen Installationsorten gesucht.
-
-Es liest lokale Dateien und führt nur runner-pool, `ps`, `lsof`, `ss` und `docker` aus; es sendet nichts irgendwohin und signalisiert nur einen Lauf, den du abbrichst oder stoppst, oder einen Prozess, den du stoppst. Eine Messung auf einem Node öffnet eine ssh-Verbindung zu ihm, die auch die Stopp-Signale trägt, die du bestätigst; es verbindet sich nur mit Hosts aus der Node-Datei.
+Es führt nur runner-pool, `ps`, `lsof`, `ss` und `docker` aus und sendet nichts irgendwohin. Signale gehen nur an einen Lauf, den du abbrichst oder stoppst, oder an einen Prozess oder Container, auf den du einwirkst. Es verbindet sich nur mit Hosts aus der Node-Datei.

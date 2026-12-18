@@ -7,17 +7,42 @@ import { withEta } from '../shared/eta'
 import { toSpans } from '../shared/view'
 import { readTail, withProgress } from './progress'
 
-const CACHE = join(homedir(), '.claude', 'plugins', 'cache', 'awesome-claude-harness', 'runner-pool')
+/** What finding runner-pool reads from the machine; tests pass fakes. */
+export interface Where { env: Record<string, string | undefined>; home: string; exists(path: string): boolean; list(dir: string): string[] }
 
-/** RUNNER_POOL_BIN, else the newest installed runner-pool plugin's wrapper. */
-export function runnerPoolPath(): string | null {
-  if (process.env.RUNNER_POOL_BIN && existsSync(process.env.RUNNER_POOL_BIN)) return process.env.RUNNER_POOL_BIN
-  if (!existsSync(CACHE)) return null
-  const newest = readdirSync(CACHE)
-    .filter(v => /^\d+\.\d+\.\d+$/.test(v) && existsSync(join(CACHE, v, 'scripts', 'runner-pool')))
-    .sort((a, b) => a.split('.').map(Number).reduce((d, x, i) => d || x - Number(b.split('.')[i]), 0))
-    .pop()
-  return newest ? join(CACHE, newest, 'scripts', 'runner-pool') : null
+const realWhere: Where = {
+  env: process.env, get home() { return homedir() }, exists: existsSync,
+  list: dir => { try { return readdirSync(dir) } catch { return [] } },
+}
+
+const newer = (a: string, b: string) => a.split('.').map(Number).reduce((d, x, i) => d || x - Number(b.split('.')[i]), 0)
+
+/**
+ * runner-pool's wrapper, and the places looked in, in order: RUNNER_POOL_BIN; the newest runner-pool in Claude Code's
+ * plugin cache under $CLAUDE_CONFIG_DIR, then under ~/.claude, from any marketplace; then `runner-pool` on PATH.
+ */
+export function findRunnerPool(w: Where = realWhere): { bin: string | null; searched: string[] } {
+  const searched: string[] = []
+  const bin = w.env.RUNNER_POOL_BIN
+  if (bin) {
+    searched.push(bin)
+    if (w.exists(bin)) return { bin, searched }
+  }
+  const roots = [w.env.CLAUDE_CONFIG_DIR, join(w.home, '.claude')].filter((r, i, all): r is string => !!r && all.indexOf(r) === i)
+  for (const root of roots) {
+    const cache = join(root, 'plugins', 'cache')
+    searched.push(join(cache, '*', 'runner-pool'))
+    const found = w.list(cache).flatMap(market => {
+      const dir = join(cache, market, 'runner-pool')
+      return w.list(dir).filter(v => /^\d+\.\d+\.\d+$/.test(v) && w.exists(join(dir, v, 'scripts', 'runner-pool'))).map(v => ({ v, path: join(dir, v, 'scripts', 'runner-pool') }))
+    }).sort((a, b) => newer(a.v, b.v)).pop()
+    if (found) return { bin: found.path, searched }
+  }
+  searched.push('PATH')
+  for (const dir of (w.env.PATH ?? '').split(':').filter(Boolean)) {
+    if (w.exists(join(dir, 'runner-pool'))) return { bin: join(dir, 'runner-pool'), searched }
+  }
+  return { bin: null, searched }
 }
 
 function statusJson(bin: string): Promise<Record<string, any>> {
@@ -28,7 +53,7 @@ function statusJson(bin: string): Promise<Record<string, any>> {
 /** The last ~200 KB of the run log, read from its end: enough for the recent list and the last hour. */
 const tail = (path: string): string => readTail(path, 200_000)?.text ?? ''
 
-const empty = (error: string): StatusView =>
+const empty = (error: NonNullable<StatusView['error']>): StatusView =>
   ({ now: Date.now(), mac: null, nodes: [], spans: [], hour: hourSummary([], Date.now()), error })
 
 /** The view from `runner-pool --status --json` and the run log: each node as configured, every run on every node. */
@@ -59,13 +84,13 @@ export function loadStatus(): Promise<StatusView> {
 }
 
 async function readStatus(): Promise<StatusView> {
-  const bin = runnerPoolPath()
-  if (!bin) return empty('runner-pool is not installed')
+  const { bin, searched } = findRunnerPool()
+  if (!bin) return empty({ code: 'notInstalled', detail: null, searched })
   try {
     const s = await statusJson(bin)
     const view = toView(s, parseRuns(tail(s.runs_log ?? join(homedir(), '.cache', 'runner-pool', 'runs.jsonl'))), Date.now())
     return { ...view, spans: await withProgress(view.spans, view.now) }
   } catch (e) {
-    return empty(`runner-pool --status failed: ${(e as Error).message.slice(0, 200)}`)
+    return empty({ code: 'statusFailed', detail: (e as Error).message.slice(0, 200), searched: [] })
   }
 }

@@ -1,35 +1,62 @@
 {
   "id": "runner-pool",
   "name": "Runner Pool",
-  "description": "How the Claude sessions on this machine share CPU through runner-pool: tokens in use, the queue, the remote nodes, and recent runs.",
+  "description": "Keep many Claude Code sessions from freezing your computer: see runner-pool's shared check slots, its queue and remote nodes, plus which agent is using the CPU, ports and Docker.",
+  "icon": "assets/icon.png",
   "media": [
     "assets/overview.png",
-    "assets/runs.png"
+    "assets/demo.mp4",
+    "assets/runs.png",
+    "assets/processes-dark.png",
+    "assets/ports.png",
+    "assets/docker.png",
+    "assets/phone.png",
+    "assets/setup.png"
   ],
   "translations": {
     "ko": {
-      "description": "이 컴퓨터의 Claude 세션들이 runner-pool로 CPU를 어떻게 나눠 쓰는지 보여 줍니다. 사용 중인 토큰, 대기열, 원격 노드, 최근 실행을 볼 수 있습니다."
+      "description": "Claude Code 세션 여러 개가 컴퓨터를 멈추지 않게 합니다. runner-pool이 나눠 주는 검사 칸, 대기열, 원격 노드를 보고, 어느 에이전트가 CPU, 포트, Docker를 쓰는지도 확인합니다.",
+      "media": [
+        "assets/overview.ko.png",
+        "assets/demo.mp4",
+        "assets/runs.ko.png",
+        "assets/processes-dark.png",
+        "assets/ports.png",
+        "assets/docker.png",
+        "assets/phone.png",
+        "assets/setup.png"
+      ]
     },
     "ja": {
-      "description": "このマシン上の Claude セッションが runner-pool を通じて CPU をどう分け合っているかを表示します。使用中のトークン、キュー、リモートノード、最近の実行を確認できます。"
+      "description": "複数の Claude Code セッションでコンピューターを固まらせません。runner-pool が分け合うチェック用スロット、キュー、リモートノードに加えて、どのエージェントが CPU、ポート、Docker を使っているかも表示します。"
     },
     "zh-CN": {
-      "description": "展示这台机器上的 Claude 会话如何通过 runner-pool 共享 CPU：使用中的令牌、队列、远程节点和最近的运行。"
+      "description": "让多个 Claude Code 会话不再卡死电脑：查看 runner-pool 共享的检查槽位、队列和远程节点，以及哪个代理在使用 CPU、端口和 Docker。",
+      "media": [
+        "assets/overview.zh-CN.png",
+        "assets/demo.mp4",
+        "assets/runs.zh-CN.png",
+        "assets/processes-dark.png",
+        "assets/ports.png",
+        "assets/docker.png",
+        "assets/phone.png",
+        "assets/setup.png"
+      ]
     },
     "zh-TW": {
-      "description": "顯示這台電腦上的 Claude 工作階段如何透過 runner-pool 共用 CPU：使用中的權杖、佇列、遠端節點和最近的執行。"
+      "description": "讓多個 Claude Code 工作階段不再讓電腦當住：查看 runner-pool 共用的檢查槽位、佇列和遠端節點，以及哪個代理在使用 CPU、連接埠和 Docker。"
     },
     "es": {
-      "description": "Cómo las sesiones de Claude de este equipo comparten la CPU mediante runner-pool: tokens en uso, la cola, los nodos remotos y las ejecuciones recientes."
+      "description": "Evita que muchas sesiones de Claude Code congelen tu ordenador: mira las ranuras de comprobación compartidas de runner-pool, su cola y sus nodos remotos, y qué agente usa la CPU, los puertos y Docker."
     },
     "pt-BR": {
-      "description": "Como as sessões do Claude nesta máquina dividem a CPU por meio do runner-pool: tokens em uso, a fila, os nós remotos e as execuções recentes."
+      "description": "Evite que muitas sessões do Claude Code travem seu computador: veja as vagas de verificação compartilhadas do runner-pool, a fila e os nós remotos, e qual agente está usando a CPU, as portas e o Docker."
     },
     "de": {
-      "description": "Zeigt, wie sich die Claude-Sitzungen auf diesem Rechner die CPU über runner-pool teilen: belegte Tokens, die Warteschlange, die entfernten Nodes und die letzten Läufe."
+      "description": "Verhindert, dass viele Claude-Code-Sitzungen deinen Rechner einfrieren: zeigt die geteilten Check-Slots von runner-pool, seine Warteschlange und entfernten Nodes, und welcher Agent CPU, Ports und Docker nutzt."
     },
     "fr": {
-      "description": "Montre comment les sessions Claude de cet ordinateur se partagent le CPU via runner-pool : jetons utilisés, file d’attente, nœuds distants et exécutions récentes."
+      "description": "Empêchez de nombreuses sessions Claude Code de figer votre ordinateur : voyez les places de vérification partagées de runner-pool, sa file d’attente et ses nœuds distants, et quel agent utilise le CPU, les ports et Docker."
     }
   },
   "requirements": {

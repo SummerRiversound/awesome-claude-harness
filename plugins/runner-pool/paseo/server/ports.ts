@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { failure } from './fail'
 import type { PluginHandlerContext } from '@getpaseo/plugin/server'
 import type { Container } from '../shared/docker'
 import { type PortList, type PortRow, type Scope, scopeOf, wider } from '../shared/ports'
@@ -142,10 +143,10 @@ export async function listPorts({ machine }: { machine: MachineId }, { paseo }: 
     const rows = rowsOf({ machine, socks, table: snap.table, c, containers, forwards, macContainers })
     const used = new Set(rows.map(r => r.group))
     return {
-      machine, host: snap.host, online: true, error: null, rows, groups: c.groups.filter(g => used.has(g.id)),
+      machine, host: snap.host, online: true, error: null, timedOut: false, rows, groups: c.groups.filter(g => used.has(g.id)),
       unattributed: rows.filter(r => r.pid == null && !r.container && !r.forward).length, missing, notes, nodes: nodeHosts(),
     }
   } catch (e) {
-    return { machine, host: machine === 'mac' ? 'this Mac' : machine, online: false, error: (e as Error).message.slice(0, 200), rows: [], groups: [], unattributed: 0, missing: null, notes, nodes: nodeHosts() }
+    return { machine, host: machine, online: false, ...failure(e), rows: [], groups: [], unattributed: 0, missing: null, notes, nodes: nodeHosts() }
   }
 }

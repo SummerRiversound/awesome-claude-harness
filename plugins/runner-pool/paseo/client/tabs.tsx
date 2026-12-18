@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react'
+import type { StatusView } from '../shared/status'
 import type { Colors, T } from './kit'
 import { RunsTab } from './runs'
 import { ProcessesTab } from './processes'
@@ -8,6 +9,10 @@ import { DockerTab } from './docker'
 /** What every tab after the overview receives. Each tab fetches its own data, so only the open tab polls. */
 export interface TabProps {
   c: Colors; t: T; compact: boolean
+  /** The app's language, for times and numbers. */
+  locale: string
+  /** Why runner-pool cannot be read, from the status the screen polls; null while it can. */
+  setup: StatusView['error']
   /** Opens another tab, handing it `arg` (`<machine>|<what to show>`), as a Docker port chip opens its Ports row. */
   go: (tab: string, arg?: string) => void
   /** What the tab that opened this one asked it to show; applied each time it changes. */

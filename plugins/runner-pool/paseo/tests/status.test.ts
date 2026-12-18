@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { loadStatus, toView } from '../server/status'
+import { findRunnerPool, loadStatus, toView, type Where } from '../server/status'
 import { statusView } from '../shared/status'
 import { situation } from '../shared/view'
 
@@ -49,5 +49,62 @@ test('status reads a few seconds apart share one runner-pool --status run', asyn
     if (before == null) delete process.env.RUNNER_POOL_BIN
     else process.env.RUNNER_POOL_BIN = before
     rmSync(dir, { recursive: true })
+  }
+})
+
+/** A file system holding only `files`, listing the directories they imply. */
+function fakeWhere(files: string[], env: Where['env'] = {}): Where {
+  return {
+    env, home: '/home/u',
+    exists: p => files.includes(p),
+    list: dir => [...new Set(files.filter(f => f.startsWith(`${dir}/`)).map(f => f.slice(dir.length + 1).split('/')[0]))],
+  }
+}
+
+test('runner-pool is found in the plugin cache under CLAUDE_CONFIG_DIR before ~/.claude', () => {
+  const moved = '/cfg/plugins/cache/awesome-claude-harness/runner-pool/2.17.0/scripts/runner-pool'
+  const home = '/home/u/.claude/plugins/cache/awesome-claude-harness/runner-pool/2.18.0/scripts/runner-pool'
+  assert.equal(findRunnerPool(fakeWhere([moved, home], { CLAUDE_CONFIG_DIR: '/cfg' })).bin, moved)
+})
+
+test('runner-pool is found under a marketplace added by another name, newest version first', () => {
+  const old = '/home/u/.claude/plugins/cache/my-fork/runner-pool/2.9.0/scripts/runner-pool'
+  const fresh = '/home/u/.claude/plugins/cache/my-fork/runner-pool/2.10.0/scripts/runner-pool'
+  assert.equal(findRunnerPool(fakeWhere([old, fresh])).bin, fresh)
+})
+
+test('runner-pool is found on PATH when no plugin cache holds it', () => {
+  assert.equal(findRunnerPool(fakeWhere(['/opt/bin/runner-pool'], { PATH: '/usr/bin:/opt/bin' })).bin, '/opt/bin/runner-pool')
+})
+
+test('RUNNER_POOL_BIN wins over every other place', () => {
+  const cached = '/home/u/.claude/plugins/cache/awesome-claude-harness/runner-pool/2.17.0/scripts/runner-pool'
+  assert.equal(findRunnerPool(fakeWhere(['/x/runner-pool', cached], { RUNNER_POOL_BIN: '/x/runner-pool' })).bin, '/x/runner-pool')
+})
+
+test('runner-pool not found names every place it looked, in order', () => {
+  const r = findRunnerPool(fakeWhere([], { RUNNER_POOL_BIN: '/x/runner-pool', CLAUDE_CONFIG_DIR: '/cfg', PATH: '/usr/bin' }))
+  assert.equal(r.bin, null)
+  assert.deepEqual(r.searched, ['/x/runner-pool', '/cfg/plugins/cache/*/runner-pool', '/home/u/.claude/plugins/cache/*/runner-pool', 'PATH'])
+})
+
+test('runner-pool not installed is a notInstalled error code, not an English sentence', async () => {
+  const before = { ...process.env }
+  process.env.RUNNER_POOL_BIN = '/nonexistent/runner-pool'
+  process.env.CLAUDE_CONFIG_DIR = '/nonexistent/cfg'
+  process.env.HOME = '/nonexistent/home'
+  process.env.PATH = '/nonexistent/bin'
+  try {
+    await new Promise(r => setTimeout(r, 3_100)) // past the shared read of the test above
+    const v = await loadStatus()
+    assert.equal(v.error?.code, 'notInstalled')
+    assert.ok(v.error?.searched.includes('/nonexistent/runner-pool'))
+    assert.equal(v.mac, null)
+    assert.ok(statusView.safeParse(v).success)
+  } finally {
+    for (const k of ['RUNNER_POOL_BIN', 'CLAUDE_CONFIG_DIR', 'HOME', 'PATH']) {
+      if (before[k] == null) delete process.env[k]
+      else process.env[k] = before[k]
+    }
   }
 })
