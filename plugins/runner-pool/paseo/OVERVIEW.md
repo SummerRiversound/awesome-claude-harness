@@ -16,7 +16,7 @@ Nodes are the other computers runner-pool sends big checks to, any number of the
 
 ## What it shows
 
-In the app's language (English or Korean). Hover a bar or slot (tap, on touch) for its project, command, wait, run time and result.
+In the app's language: English, 한국어, 日本語, 简体中文, 繁體中文, Español, Português (Brasil), Deutsch or Français. Hover a bar or slot (tap, on touch) for its project, command, wait, run time and result.
 
 - One sentence on top saying what matters now, such as runs waiting while node slots sit free, or which node is not answering.
 - Four numbers: running, waiting, the typical wait and the share of runs on the nodes over the last hour.

@@ -9,6 +9,27 @@
   "translations": {
     "ko": {
       "description": "이 컴퓨터의 Claude 세션들이 runner-pool로 CPU를 어떻게 나눠 쓰는지 보여 줍니다. 사용 중인 토큰, 대기열, 원격 노드, 최근 실행을 볼 수 있습니다."
+    },
+    "ja": {
+      "description": "このマシン上の Claude セッションが runner-pool を通じて CPU をどう分け合っているかを表示します。使用中のトークン、キュー、リモートノード、最近の実行を確認できます。"
+    },
+    "zh-CN": {
+      "description": "展示这台机器上的 Claude 会话如何通过 runner-pool 共享 CPU：使用中的令牌、队列、远程节点和最近的运行。"
+    },
+    "zh-TW": {
+      "description": "顯示這台電腦上的 Claude 工作階段如何透過 runner-pool 共用 CPU：使用中的權杖、佇列、遠端節點和最近的執行。"
+    },
+    "es": {
+      "description": "Cómo las sesiones de Claude de este equipo comparten la CPU mediante runner-pool: tokens en uso, la cola, los nodos remotos y las ejecuciones recientes."
+    },
+    "pt-BR": {
+      "description": "Como as sessões do Claude nesta máquina dividem a CPU por meio do runner-pool: tokens em uso, a fila, os nós remotos e as execuções recentes."
+    },
+    "de": {
+      "description": "Zeigt, wie sich die Claude-Sitzungen auf diesem Rechner die CPU über runner-pool teilen: belegte Tokens, die Warteschlange, die entfernten Nodes und die letzten Läufe."
+    },
+    "fr": {
+      "description": "Montre comment les sessions Claude de cet ordinateur se partagent le CPU via runner-pool : jetons utilisés, file d’attente, nœuds distants et exécutions récentes."
     }
   },
   "requirements": {
