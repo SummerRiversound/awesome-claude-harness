@@ -55,6 +55,7 @@ export function Setup({ x, error, compact, go, macBelow }: {
               <Text style={{ color: x.c.foreground, fontSize: 12 }}>{x.t(copied == null ? 'setup.copy' : copied ? 'setup.copied' : 'menu.copyFailed')}</Text>
             </Pressable>
           </View>
+          <Text selectable style={{ ...muted, color: x.c.foreground }}>{x.t('setup.env')}</Text>
           <Text style={muted}>{x.t('setup.bin')}</Text>
           {error.searched.length ? <Text style={{ ...muted, fontSize: 11 }}>{x.t('setup.searched', { paths: error.searched.join(' · ') })}</Text> : null}
         </View>

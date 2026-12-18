@@ -39,6 +39,7 @@ test('the setup guidance names runner-pool in every language without leaving a p
     const t = inLocale(lang)
     assert.match(t('setup.title'), /runner-pool/, lang)
     assert.match(t('setup.bin'), /RUNNER_POOL_BIN/, lang)
+    assert.match(t('setup.env'), /"BASH_MAX_TIMEOUT_MS": "7200000"/, lang)
     assert.doesNotMatch(t('read.slow', { host: 'wsl' }), /\{\{/, lang)
   }
 })

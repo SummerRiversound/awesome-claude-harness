@@ -204,7 +204,8 @@ const en = {
   setup: {
     title: 'Runner Pool needs runner-pool',
     what: 'runner-pool is a Claude Code plugin that queues the heavy commands your sessions run (tests, type checks, builds), so many sessions share the CPU instead of freezing the computer. This screen shows its slots, its queue and the other computers it sends checks to.',
-    install: 'Install it in Claude Code, then restart Claude Code:',
+    install: 'Install it in Claude Code:',
+    env: 'Then add "BASH_MAX_TIMEOUT_MS": "7200000" to env in ~/.claude/settings.json, so a run that waits for a slot can still finish, and restart Claude Code.',
     bin: 'Installed it somewhere else? Set RUNNER_POOL_BIN to its path in the Paseo daemon’s environment.',
     searched: 'Looked in {{paths}}',
     now: 'Working already, without it: this Mac’s CPU and memory below, and these tabs.',
@@ -428,7 +429,8 @@ const ko: typeof en = {
   setup: {
     title: 'Runner Pool을 쓰려면 runner-pool이 필요해요',
     what: 'runner-pool은 Claude Code 플러그인이에요. 세션들이 돌리는 무거운 명령(테스트, 타입 검사, 빌드)을 줄 세워서, 세션이 여러 개여도 컴퓨터가 멈추지 않고 CPU를 나눠 쓰게 해요. 이 화면은 그 칸과 대기열, 검사를 보내는 다른 컴퓨터를 보여 줘요.',
-    install: 'Claude Code에서 설치한 뒤 Claude Code를 다시 시작하세요.',
+    install: 'Claude Code에서 설치하세요.',
+    env: '그다음 ~/.claude/settings.json의 env에 "BASH_MAX_TIMEOUT_MS": "7200000"을 넣고 Claude Code를 다시 시작하세요. 칸을 기다린 실행도 끝까지 돌 수 있게 해 줘요.',
     bin: '다른 곳에 설치했다면 Paseo 데몬 환경 변수 RUNNER_POOL_BIN에 그 경로를 넣어 주세요.',
     searched: '찾아본 곳: {{paths}}',
     now: 'runner-pool 없이도 지금 쓸 수 있어요. 아래 이 맥의 CPU·메모리와 다음 탭이요.',
@@ -652,7 +654,8 @@ const ja: typeof en = {
   setup: {
     title: 'Runner Pool には runner-pool が必要です',
     what: 'runner-pool は Claude Code のプラグインです。各セッションが実行する重いコマンド（テスト、型チェック、ビルド）を順番待ちにして、セッションが多くてもコンピューターを固まらせずに CPU を分け合います。この画面は、そのスロット、キュー、チェックを送る別のコンピューターを表示します。',
-    install: 'Claude Code でインストールし、Claude Code を再起動してください。',
+    install: 'Claude Code でインストールしてください。',
+    env: '続けて ~/.claude/settings.json の env に "BASH_MAX_TIMEOUT_MS": "7200000" を追加し、Claude Code を再起動してください。スロットを待った実行も最後まで走れるようになります。',
     bin: '別の場所にインストールした場合は、Paseo デーモンの環境変数 RUNNER_POOL_BIN にそのパスを設定してください。',
     searched: '探した場所: {{paths}}',
     now: 'runner-pool がなくても使えるもの: 下のこの Mac の CPU とメモリ、そして次のタブ。',
@@ -876,7 +879,8 @@ const zhCN: typeof en = {
   setup: {
     title: 'Runner Pool 需要 runner-pool',
     what: 'runner-pool 是一个 Claude Code 插件。它让各个会话运行的重型命令（测试、类型检查、构建）排队执行，多个会话一起工作时共享 CPU，而不会让电脑卡死。此页面显示它的槽位、队列，以及它把检查发往的其他电脑。',
-    install: '在 Claude Code 中安装，然后重启 Claude Code：',
+    install: '在 Claude Code 中安装：',
+    env: '然后在 ~/.claude/settings.json 的 env 中加入 "BASH_MAX_TIMEOUT_MS": "7200000"，让等待槽位的运行也能跑完，再重启 Claude Code。',
     bin: '装在了别处？请在 Paseo 守护进程的环境中把 RUNNER_POOL_BIN 设为它的路径。',
     searched: '已查找：{{paths}}',
     now: '没有它也已经可用：下方这台 Mac 的 CPU 和内存，以及这些标签页。',
@@ -1100,7 +1104,8 @@ const zhTW: typeof en = {
   setup: {
     title: 'Runner Pool 需要 runner-pool',
     what: 'runner-pool 是一個 Claude Code 外掛。它讓各個工作階段執行的重型指令（測試、型別檢查、建置）排隊執行，多個工作階段一起工作時共用 CPU，而不會讓電腦當住。這個畫面顯示它的槽位、佇列，以及它把檢查送往的其他電腦。',
-    install: '在 Claude Code 中安裝，然後重新啟動 Claude Code：',
+    install: '在 Claude Code 中安裝：',
+    env: '接著在 ~/.claude/settings.json 的 env 中加入 "BASH_MAX_TIMEOUT_MS": "7200000"，讓等待槽位的執行也能跑完，再重新啟動 Claude Code。',
     bin: '裝在別的地方？請在 Paseo 常駐程式的環境中把 RUNNER_POOL_BIN 設為它的路徑。',
     searched: '已尋找：{{paths}}',
     now: '沒有它也已經能用：下方這台 Mac 的 CPU 和記憶體，以及這些分頁。',
@@ -1324,7 +1329,8 @@ const es: typeof en = {
   setup: {
     title: 'Runner Pool necesita runner-pool',
     what: 'runner-pool es un plugin de Claude Code que pone en cola los comandos pesados de tus sesiones (pruebas, comprobaciones de tipos, compilaciones), para que muchas sesiones compartan la CPU en lugar de congelar el ordenador. Esta pantalla muestra sus ranuras, su cola y los otros ordenadores a los que envía comprobaciones.',
-    install: 'Instálalo en Claude Code y reinicia Claude Code:',
+    install: 'Instálalo en Claude Code:',
+    env: 'Después añade "BASH_MAX_TIMEOUT_MS": "7200000" a env en ~/.claude/settings.json, para que una ejecución que espera una ranura aún pueda terminar, y reinicia Claude Code.',
     bin: '¿Lo instalaste en otro sitio? Pon su ruta en RUNNER_POOL_BIN, en el entorno del daemon de Paseo.',
     searched: 'Buscado en {{paths}}',
     now: 'Ya funciona sin él: la CPU y la memoria de este Mac, abajo, y estas pestañas.',
@@ -1548,7 +1554,8 @@ const ptBR: typeof en = {
   setup: {
     title: 'O Runner Pool precisa do runner-pool',
     what: 'O runner-pool é um plugin do Claude Code que coloca em fila os comandos pesados das suas sessões (testes, verificações de tipos, builds), para que muitas sessões dividam a CPU em vez de travar o computador. Esta tela mostra as vagas, a fila e os outros computadores para onde ele envia verificações.',
-    install: 'Instale no Claude Code e reinicie o Claude Code:',
+    install: 'Instale no Claude Code:',
+    env: 'Depois adicione "BASH_MAX_TIMEOUT_MS": "7200000" ao env em ~/.claude/settings.json, para que uma execução que espera uma vaga ainda possa terminar, e reinicie o Claude Code.',
     bin: 'Instalou em outro lugar? Defina RUNNER_POOL_BIN com o caminho dele no ambiente do daemon do Paseo.',
     searched: 'Procurado em {{paths}}',
     now: 'Já funciona sem ele: a CPU e a memória deste Mac, abaixo, e estas abas.',
@@ -1772,7 +1779,8 @@ const de: typeof en = {
   setup: {
     title: 'Runner Pool braucht runner-pool',
     what: 'runner-pool ist ein Claude-Code-Plugin, das die schweren Befehle deiner Sitzungen (Tests, Typprüfungen, Builds) in eine Warteschlange stellt, sodass sich viele Sitzungen die CPU teilen, statt den Rechner einzufrieren. Dieser Bildschirm zeigt seine Slots, seine Warteschlange und die anderen Rechner, an die es Checks schickt.',
-    install: 'Installiere es in Claude Code und starte Claude Code neu:',
+    install: 'Installiere es in Claude Code:',
+    env: 'Füge dann "BASH_MAX_TIMEOUT_MS": "7200000" zu env in ~/.claude/settings.json hinzu, damit ein Lauf, der auf einen Slot wartet, trotzdem fertig wird, und starte Claude Code neu.',
     bin: 'Anderswo installiert? Setze RUNNER_POOL_BIN in der Umgebung des Paseo-Daemons auf seinen Pfad.',
     searched: 'Gesucht in {{paths}}',
     now: 'Schon ohne runner-pool nutzbar: CPU und Speicher dieses Macs unten und diese Tabs.',
@@ -1996,7 +2004,8 @@ const fr: typeof en = {
   setup: {
     title: 'Runner Pool a besoin de runner-pool',
     what: 'runner-pool est un plugin Claude Code qui met en file d’attente les commandes lourdes de vos sessions (tests, vérifications de types, builds), pour que de nombreuses sessions se partagent le CPU au lieu de figer l’ordinateur. Cet écran montre ses places, sa file d’attente et les autres ordinateurs auxquels il envoie des vérifications.',
-    install: 'Installez-le dans Claude Code, puis redémarrez Claude Code :',
+    install: 'Installez-le dans Claude Code :',
+    env: 'Ajoutez ensuite "BASH_MAX_TIMEOUT_MS": "7200000" à env dans ~/.claude/settings.json, pour qu’une exécution qui attend une place puisse quand même aller au bout, puis redémarrez Claude Code.',
     bin: 'Installé ailleurs ? Définissez RUNNER_POOL_BIN sur son chemin dans l’environnement du démon Paseo.',
     searched: 'Cherché dans {{paths}}',
     now: 'Déjà disponible sans lui : le CPU et la mémoire de ce Mac, ci-dessous, et ces onglets.',

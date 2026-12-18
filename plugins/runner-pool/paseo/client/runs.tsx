@@ -82,7 +82,8 @@ function BarsLegend({ x }: { x: Ctx }) {
 
 function Legend({ x, items }: { x: Ctx; items: [string, string][] }) {
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+    // Shrinks and wraps beside the chart's title, so a phone in German keeps "build-box" and "Gestoppt" inside the panel.
+    <View style={{ flexShrink: 1, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', columnGap: 12, rowGap: 4 }}>
       {items.map(([color, label]) => (
         <View key={label} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
           <View style={{ width: 8, height: 8, borderRadius: 2, backgroundColor: color }} />
