@@ -106,7 +106,7 @@ function simulate(spans: Span[], s: StatusView, guess: (x: Span) => Estimate | n
   return out
 }
 
-/** Each running run's time left and each waiting run's time to start, as a likely-to-long range. */
+/** Each running run's time left and each waiting run's time to start, as a range from the likely time to a long one. */
 export function withEta(s: StatusView, runs: LoggedRun[]): Span[] {
   const guessOf = estimator(runs)
   const cache = new Map<Span, Estimate | null>()
