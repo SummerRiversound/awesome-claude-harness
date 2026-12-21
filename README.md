@@ -62,6 +62,12 @@ These are other people's plugins the skills above lean on. Install them from the
 2. Replace `<이름>` with your name and `<your-github-account>` with your GitHub account.
 3. Cut anything that does not fit how you work. The language section assumes you want answers in Korean; rewrite it if not. Rules that name a plugin you have not installed can be skipped.
 
+## Support
+
+If this setup saves you time, you can [buy me a coffee](https://ko-fi.com/riversound) ☕ — it helps keep the project going. Thank you!
+
+<a href="https://ko-fi.com/riversound"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi" height="36"></a>
+
 ## License
 
 MIT, see [`LICENSE`](./LICENSE). The linked third-party plugins keep their own licenses.
