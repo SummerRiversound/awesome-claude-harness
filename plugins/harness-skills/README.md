@@ -4,7 +4,7 @@
 
 ## The skills
 
-**ready-review** — the gate before a draft PR is marked ready. Three read-only reviews run in parallel: defects (Codex when it is installed and signed in, otherwise Opus), standards and spec. One agent then fixes every finding it cannot refute with evidence, and a fresh reviewer checks only those fixes. Only open questions come back to you; with nothing open, the PR goes ready. The summary you get at the end reads like this example:
+**ready-review** — the gate before a draft PR is marked ready. Three read-only reviews run in parallel: defects (Opus, or Codex when your own instructions ask for a second model family), standards and spec. One agent then fixes every finding it cannot refute with evidence, and a fresh reviewer checks only those fixes. Only open questions come back to you; with nothing open, the PR goes ready. The summary you get at the end reads like this example:
 
 ```
 Reviewed at 4f2c1ab (defects: opus, standards, spec)
