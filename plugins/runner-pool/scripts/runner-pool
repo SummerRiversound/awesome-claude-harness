@@ -404,6 +404,8 @@ def need_of(label):
     s = os.environ.get("RUNNER_POOL_SIZE", "").lower()
     if s in ("small", "big"):
         return 1 if s == "small" else BIG
+    if re.search(r"(?:^|[\s;&|(\"'])\$\{?\w+\}?/", label):  # a program or script named through a variable
+        label = guard().fill_vars(label, label)
     label = CHANGED.sub(" changed-files.list ", label)
     segs = [NOT_FILTER.sub(" ", re.sub(r"\d?>>?&?\s*\S+", "", x)) for x in pieces(label)]
     explicit = [int(n) for x in segs for m in [TAKES_WORKERS.search(x)] if m for n in WORKERS.findall(x[m.end():])]
@@ -503,6 +505,8 @@ def shell_script(seg, cwd):
 # every heavy step in it queues (and may go to the node) on its own, and the light ones never wait.
 STEP_TOOLS = ("npx", "npm", "pnpm", "yarn", "bunx", "vitest", "jest", "pytest", "pyright", "tsc", "eslint",
               "prettier", "playwright", "mypy", "ruff", "uv")
+# Shells get a stand-in too: `bash $S/build.sh` can only be read once the shell filled in the path.
+STEP_SHELLS = ("bash", "sh")
 
 
 def steps_only(g, body, cwd, depth=0):
@@ -513,6 +517,8 @@ def steps_only(g, body, cwd, depth=0):
             w, _ = g.strip_prefix(g.words_of(seg))
             if w and w[0] in STEP_TOOLS:
                 continue
+            if w and w[0] in STEP_SHELLS and g.unread_script(w, cwd):
+                continue  # read by the shell's stand-in when it runs
             path = w and depth < 2 and os.path.basename(w[0]) in g.SHELLS and g.script_file(w, cwd)
             if not path:
                 return False
@@ -558,6 +564,8 @@ def stepwise(label):
                 steps += 1
             elif w[0] in STEP_TOOLS:
                 tools += 1
+            elif "$" in w[0] and g.check(g.fill_vars(seg, label), cwd)[0]:
+                return False  # a script or an app run directly through a variable: no stand-in sees it
             elif TOOL.search(seg) and runs_a_tool(seg) and not (head == "git" and need_of(seg) <= 1):
                 return False  # a check called by path runs past the stand-ins; a commit's hook calls go through them
         return steps > 0 or (tools > 0 and len(segs) > 1)
@@ -566,12 +574,14 @@ def stepwise(label):
 
 
 def step_dir():
-    """A folder of stand-ins, one per STEP_TOOLS name, each handing its command back to this wrapper."""
+    """A folder of stand-ins, one per STEP_TOOLS and STEP_SHELLS name, each handing its command back to this wrapper."""
     d = f"{DIR}/steps"
     os.makedirs(d, exist_ok=True)
     me = os.path.realpath(__file__)
-    for name in STEP_TOOLS:
-        body = f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(me)} --step {name} "$@"\n'
+    for name in STEP_TOOLS + STEP_SHELLS:
+        # An update may remove this version while a script still runs: its shells must keep working.
+        gone = f'[ -f {shlex.quote(me)} ] || exec /bin/{name} "$@"\n' if name in STEP_SHELLS else ""
+        body = f'#!/bin/sh\n{gone}exec {shlex.quote(sys.executable)} {shlex.quote(me)} --step {name} "$@"\n'
         path = os.path.join(d, name)
         try:
             with open(path) as f:
@@ -647,7 +657,7 @@ def run_steps(label):
         waits = env["RUNNER_POOL_WAITS"] = tempfile.mkdtemp(prefix="waits-", dir=DIR)
         atexit.register(shutil.rmtree, waits, ignore_errors=True)
     print("[runner-pool] each heavy step of this command queues on its own", file=sys.stderr, flush=True)
-    child = subprocess.Popen(["bash", "-c", label], env=env, start_new_session=True)
+    child = subprocess.Popen(["bash", "-c", label], executable=shutil.which("bash"), env=env, start_new_session=True)
 
     def on_signal(signum, _frame):
         try:
@@ -671,10 +681,32 @@ def run_steps(label):
     sys.exit(128 - code if code < 0 else code)
 
 
-def run_step(argv):
-    """A STEP_TOOLS call from inside a script: queued like a command typed on its own, run directly when light."""
+def without_stand_ins():
     d = os.environ.get("RUNNER_POOL_STEP_DIR", f"{DIR}/steps")
-    os.environ["PATH"] = os.pathsep.join(x for x in os.environ.get("PATH", "").split(os.pathsep) if x != d)
+    return os.pathsep.join(x for x in os.environ.get("PATH", "").split(os.pathsep) if x != d)
+
+
+def shell_waits(argv):
+    """Whether a shell called inside a script waits as one run: its file starts a heavy step no stand-in can catch
+    (an app by its path). A git hook never does, since commits and pushes do not queue."""
+    if "GIT_EXEC_PATH" in os.environ:  # git sets it for its hooks
+        return False
+    try:
+        g, cwd = guard(), os.getcwd()
+        path = g.script_file(argv, cwd)
+        return bool(path) and bool(g.check(shlex.join(argv), cwd)[0]) and not steps_only(g, read_text(path), cwd)
+    except Exception:
+        return False
+
+
+def run_step(argv):
+    """A STEP_TOOLS or STEP_SHELLS call from inside a script: queued like a command typed on its own, run directly
+    when light."""
+    if argv[0] in STEP_SHELLS and not shell_waits(argv):
+        shell = shutil.which(argv[0], path=without_stand_ins())
+        if shell:
+            os.execv(shell, argv)  # PATH keeps the stand-ins, so the steps in it queue one by one
+    os.environ["PATH"] = without_stand_ins()
     try:
         heavy = guard().check(shlex.join(argv), os.getcwd())[0]
     except Exception:
@@ -2151,6 +2183,7 @@ def main():
     elif a[0] == "--size":
         print({0: "none", 1: "small"}.get(need_of(name_listed(" ".join(a[1:]))), "big"))
     else:
+        os.environ["PATH"] = without_stand_ins()  # called inside a script: what it runs holds this run's tokens
         argv = a[1:] if a[0] == "--" else a
         if not argv:
             sys.exit("[runner-pool] no command given; see runner-pool --help")
