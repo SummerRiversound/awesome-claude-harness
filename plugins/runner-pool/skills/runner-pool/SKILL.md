@@ -19,7 +19,8 @@ files (or on `$(cat list)` / `$(git diff --name-only ...)`), and a command whose
 and 1 worker; git commands (a commit or push too, whatever its hooks run: they are short and block the work after
 them) and package installs (`npm ci`) take none and start at once. The hook leaves git, linters, `npm run lint`
 and a run of one test file unwrapped; an explicit `-n N` or `--workers N` takes N tokens (up to the
-tokens outside the lane). Playwright always counts as big. `runner-pool --size <command>` prints which
+tokens outside the lane). Playwright always counts as big, and so do Unity `-batchmode`, `xcodebuild`, `blender -b`,
+`expo run:* --no-bundler` and `ffmpeg` encodes. `runner-pool --size <command>` prints which
 size a command gets. Two tokens (the small-run lane) are kept for 1-token runs, so a small run
 starts at once while a lane token is free, even with big runs queued. Big runs wait in arrival
 order, and the first one waiting keeps each shared token as it frees up; with the lane full, a
@@ -87,8 +88,8 @@ That file is read on every run and every hook call, so a change there reaches se
 
 Worker caps: vitest (`VITEST_MAX_WORKERS`, and the threads and forks caps for vitest 3 and older),
 pytest-xdist with `-n auto`, cargo and Rust tests, make (unless `MAKEFLAGS` already has `-j`) and
-gradle read variables; jest and Playwright read none, so `runner-pool -- jest ...` and
-`runner-pool -- playwright ...` get `--maxWorkers=N` or `--workers=N` added to their arguments.
+gradle read variables; jest, Playwright, Blender and xcodebuild read none, so after `runner-pool --` they get
+`--maxWorkers=N`, `--workers=N`, `-t N` or `-jobs N` added to their arguments. Unity and ffmpeg get no cap.
 
 Also raise Claude Code's own Bash limit to its maximum, two hours, so a run can wait and then
 finish: `"BASH_MAX_TIMEOUT_MS": "7200000"`. It caps foreground calls, and background calls cannot
