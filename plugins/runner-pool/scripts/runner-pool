@@ -145,7 +145,10 @@ SVC = f"{DIR}/services.lock"
 RUNNER_POOL_PROC = re.compile(r"vitest|tinypool|jest-worker|playwright|pytest|pyright|\btsc\b|rustc|cargo|semgrep|trivy")
 TOOL = re.compile(r"\b(?:vitest|jest|pytest|playwright|mocha|pyright|tsc|mypy|cargo|gradlew?|mvnw?|make|docker|"
                   r"npm|pnpm|yarn|bun|git|pre-commit|vite|eslint|go|turbo|nx|tox|nox|unittest|dotnet|deno|"
-                  r"prettier|ruff|markdownlint(?:-cli2?)?)\b")
+                  r"prettier|ruff|markdownlint(?:-cli2?)?|xcodebuild)\b"
+                  # with the option that makes them work, since their names are also folder names
+                  r"|\s-batchmode\b|\b[Bb]lender[\"']?\s(?:.*\s)?(?:-b|--background)(?=\s|$)|\bffmpeg\s(?:.*\s)?-i\s"
+                  r"|\bexpo\s+run:")
 COMMIT = re.compile(r"\bgit(?:\s+-[Cc]\s+\S+|\s+-\S+)*\s+commit\b")
 INSTALL = re.compile(r"\A\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:npm|pnpm|yarn|bun)\s+(?:ci|install|i)(?=\s|$)")
 GIT = re.compile(r"\A\s*(?:[A-Za-z_]\w*=\S*\s+)*git(?:\s+-[Cc]\s+\S+|\s+-\S+)*\s+(\S+)")
@@ -1391,7 +1394,7 @@ def reap(kill):
 
 
 def worker_args(argv, n):
-    """jest and playwright read no env cap: append their worker flag unless one is given."""
+    """jest, playwright, blender and xcodebuild read no env cap: add their worker flag unless one is given."""
     names = [os.path.basename(a) for a in argv]
     if any(re.match(r"--?(?:w|workers|maxWorkers|max-workers|j)(?:=|$)", a) for a in argv):
         return argv
@@ -1399,6 +1402,12 @@ def worker_args(argv, n):
         return argv + [f"--maxWorkers={n}"]
     if "playwright" in names and "test" in argv[names.index("playwright"):]:
         return argv + [f"--workers={n}"]
+    builds = {"build", "test", "archive", "analyze", "build-for-testing", "test-without-building"}
+    if "xcodebuild" in names and builds & set(argv) and "-jobs" not in argv:  # -create-xcframework rejects -jobs
+        return argv + ["-jobs", n]
+    app = next((i + 1 for i, a in enumerate(names) if a in ("blender", "Blender")), 0)
+    if app and {"-b", "--background"} & set(argv) and not {"-t", "--threads"} & set(argv):
+        return argv[:app] + ["-t", n] + argv[app:]  # Blender acts on its arguments in order: before -f renders
     return argv
 
 

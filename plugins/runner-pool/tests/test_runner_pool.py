@@ -78,6 +78,61 @@ class GuardTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(guard(cmd))
 
+    def test_catches_app_builds_renders_and_encodes(self):
+        for cmd in ["./gradlew assembleDebug", "./gradlew :app:bundleRelease", "gradle testDebugUnitTest --info",
+                    "./gradlew connectedDebugAndroidTest", "./gradlew clean installDebug", "./gradlew bundle",
+                    "/Applications/Unity/Hub/Editor/6000.3.1f1/Unity.app/Contents/MacOS/Unity -batchmode -runTests",
+                    'U=/x/Unity; "$U" -quit -batchmode -executeMethod Build.Run', "${UNITY} -batchmode",
+                    "xcodebuild -scheme App build", "xcrun xcodebuild test -scheme App", "xcodebuild",
+                    "npx expo run:ios --no-bundler", "expo run:android --variant release --no-bundler",
+                    "blender -b scene.blend -f 1", "blender --background -P scene.py -- out.png",
+                    "/Applications/Blender.app/Contents/MacOS/Blender -b -P scene.py",
+                    "ffmpeg -i a.mp4 b.mp4", "ffmpeg -y -i in.mov -c:v libx264 -crf 18 out.mp4",
+                    "ffmpeg -i a.mp4 -c:v libx264 -c:a copy b.mp4"]:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(guard(cmd))
+
+    def test_leaves_light_uses_of_the_same_apps_alone(self):
+        for cmd in ["./gradlew buildEnvironment", "./gradlew :app:dependencies", "./gradlew --stop", "./gradlew clean",
+                    "rg -- -batchmode docs", "open -a Unity", "/x/Unity -projectPath .",
+                    "xcodebuild -version", "xcodebuild -list -json", "xcodebuild -showBuildSettings -scheme App",
+                    "xcodebuild clean", "xcodebuild -create-xcframework -framework A -output B", "xcrun simctl list",
+                    "npx expo run:ios", "npx expo start",  # keeps the Metro server running: it would hold tokens for good
+                    "blender --version", "blender scene.blend", "blender -b --help", "ls blender -b",
+                    "ffmpeg -version", "ffmpeg -i a.mp4", "ffmpeg -i a.mp4 2>&1 | rg Duration", "ffprobe -i a.mp4", "ffmpeg -ss 3 -i a.mp4 -frames:v 1 a.png",
+                    "ffmpeg -i a.mp4 -vframes 1 a.png", "ffmpeg -i a.mkv -c copy a.mp4", "ffmpeg -i a.mp4 -codec copy b.mp4"]:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(guard(cmd))
+
+    def test_app_builds_renders_and_encodes_take_a_big_share(self):
+        def size(cmd):
+            return subprocess.run([RUN, "--size", cmd], capture_output=True, text=True, env=BASE).stdout.split()[0]
+        for cmd in ["/x/Unity -batchmode -runTests", '"$U" -batchmode', "xcodebuild test -scheme App",
+                    "blender -b s.blend -f 1", "'/x/Blender' -b s.blend", "ffmpeg -i a.mp4 b.mp4",
+                    "npx expo run:ios --no-bundler", "./gradlew assembleDebug"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(size(cmd), "big")
+        for cmd in ["python3 render.py blender/out.png", "node xr/Unity/check.mjs"]:  # only names the app in a path
+            with self.subTest(cmd=cmd):
+                self.assertEqual(size(cmd), "small")
+
+    def test_blender_and_xcodebuild_get_their_share_of_threads(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("blender", "xcodebuild"):
+                make_hook(os.path.join(d, name), '#!/bin/sh\necho "$@"\n')
+            env = dict(BASE, RUNNER_POOL_DIR=os.path.join(d, "pool"), RUNNER_POOL_TOKENS="5", RUNNER_POOL_BIG="2",
+                       RUNNER_POOL_MEM_MIN="0", PATH=f"{d}:{os.environ['PATH']}")
+
+            def out(*argv):
+                return subprocess.run([RUN, "--", *argv], capture_output=True, text=True, env=env).stdout.strip()
+            # before the other arguments: Blender renders at -f, and hands everything after -- to the script
+            self.assertEqual(out("blender", "-b", "s.blend", "-f", "1", "--", "x"), "-t 2 -b s.blend -f 1 -- x")
+            self.assertEqual(out("blender", "-b", "-t", "1", "-f", "1"), "-b -t 1 -f 1")
+            self.assertEqual(out("xcodebuild", "test"), "test -jobs 2")
+            self.assertEqual(out("xcodebuild", "test", "-jobs", "1"), "test -jobs 1")
+            self.assertEqual(out("xcodebuild", "-create-xcframework"), "-create-xcframework")
+            self.assertEqual(out("blender", "--version"), "--version")
+
     def test_a_script_file_is_judged_by_what_it_runs(self):
         with tempfile.TemporaryDirectory() as d:
             make_hook(os.path.join(d, "full.sh"), "#!/bin/bash\nset -e\ncd \"$1\"\nuv run pytest tests/unit tests/integration\n")

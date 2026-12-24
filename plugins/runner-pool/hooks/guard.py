@@ -84,6 +84,16 @@ HEAVY = [re.compile(r"\A" + p) for p in (
     rf"(?:{WRAP} )*(?:mocha\b|cypress run\b)",
     r"(?:gradlew|gradle|mvnw|mvn) (?:\S+ )*?(?:\S*:)?(?:build|test|check|assemble|install|package|verify|"
     r"compile\S*|integrationTest)\b",
+    # Android and variant tasks: assembleDebug, bundleRelease, testDebugUnitTest (buildEnvironment only prints).
+    r"(?:gradlew|gradle) (?:\S+ )*?(?:\S*:)?(?:bundle|(?!buildEnvironment)"
+    r"(?:build|test|check|assemble|bundle|install|package|connected)[A-Z]\w*)(?=\s|$)",
+    r"(?:Unity|\$\{?\w+\}?) (?:\S+ )*?-batchmode(?=\s|$)",
+    r"(?:xcrun )?xcodebuild(?! clean$)(?=\s|$)",
+    # Without --no-bundler it stays open as the Metro dev server and would hold its tokens.
+    rf"(?:{WRAP} )*expo run:(?:ios|android)(?=\s)(?=.* --no-bundler(?:\s|$))",
+    r"[Bb]lender (?:\S+ )*?(?:-b|--background)(?=\s|$)",
+    # An encode, not a probe (no output file), one still frame or a copy of the streams as they are.
+    r"ffmpeg (?=(?:.* )?-i \S+ (?!\d*[<>])\S)(?!.*-(?:frames:v|vframes) 1(?:\s|$))(?!.*-(?:c|codec) copy(?:\s|$))",
     r"docker (?:buildx )?build\b|docker compose (?:--?\S+ \S+ )*(?:build\b|up\b.* --build\b)",
     rf"(?:{WRAP} )*pre-commit run\b",
     r"make (?:\S+ )*?(?:test|check|build|lint|all)(?=\s|$)",
@@ -93,6 +103,9 @@ HEAVY = [re.compile(r"\A" + p) for p in (
 LIGHT = {"--version", "--help", "-h", "--dry-run", "--init", "--showConfig", "--collect-only", "--co", "--listTests",
          "--list", "--fixtures", "--markers", "--watch", "--watchAll"}
 LIGHT_BY_TOOL = {"mvn": {"-v", "-V"}, "mvnw": {"-v", "-V"}, "gradle": {"-v"}, "gradlew": {"-v"}, "tsc": {"-v"},
+                 "xcodebuild": {"-version", "-list", "-showsdks", "-showBuildSettings", "-showdestinations", "-help",
+                                "-license", "-runFirstLaunch", "-checkFirstLaunchStatus", "-create-xcframework",
+                                "-exportArchive", "-resolvePackageDependencies", "-downloadPlatform"},
                  "make": {"-n", "--just-print", "-v"}, "webpack": {"-w"}}
 PREFIX = {"timeout", "gtimeout", "time", "env", "nice", "command", "exec", "nohup", "caffeinate", "sudo", "stdbuf",
           "do", "then", "else", "elif", "if", "while", "until", "{", "!"}

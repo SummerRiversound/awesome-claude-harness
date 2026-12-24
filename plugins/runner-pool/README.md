@@ -86,7 +86,7 @@ attach over ssh take runs too. The details:
    each tool called by name queues alone, sized and placed by its arguments as the shell expands
    them, while the light steps around it run at once.
 3. The run gets as many worker processes as tokens: it sets the caps vitest, pytest-xdist,
-   cargo, make and gradle read, adds `--maxWorkers` or `--workers` for jest and Playwright, and
+   cargo, make and gradle read, adds `--maxWorkers` or `--workers` for jest and Playwright, `-t` for Blender and `-jobs` for xcodebuild, and
    sets `RUNNER_POOL_WORKERS` for anything else.
 4. When the run ends, its whole process group is stopped, so no test workers are left behind.
 5. A plain `npm ci` (quiet flags, `--prefix`, output redirections) that succeeds leaves a stamp of
