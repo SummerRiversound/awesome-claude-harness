@@ -81,7 +81,8 @@ attach over ssh take runs too. The details:
    variable (`.venv/bin/python -m pytest`) or runs another script waits as one big run.
    A script the hook cannot read before it runs (one the same command writes first, or one named
    through a variable such as `bash $S/check.sh`) is wrapped too and runs the same way, its calls
-   by name each queuing on their own.
+   by name each queuing on their own. `bash` or `sh` reads it once the shell has filled in the path, and
+   if it starts a heavy step by path (Unity, `.venv/bin/pytest`), that script waits as one big run.
    So does a chain such as `F="a.test.ts b.test.ts"; npx vitest run $F`:
    each tool called by name queues alone, sized and placed by its arguments as the shell expands
    them, while the light steps around it run at once.

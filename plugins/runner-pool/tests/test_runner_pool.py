@@ -163,6 +163,20 @@ class GuardTest(unittest.TestCase):
                 with self.subTest(cmd=cmd):
                     self.assertTrue(guard(cmd, d))
 
+    def test_a_script_run_directly_through_a_variable_is_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            make_hook(os.path.join(d, "unity.sh"), "#!/bin/bash\n/x/Unity -batchmode -runTests\n")
+            make_hook(os.path.join(d, "light.sh"), "#!/bin/bash\ngit status\n")
+            for cmd in [f"S={d}; $S/unity.sh PlayMode", f'S="{d}" && "$S/unity.sh"', f"D={d}; S=$D/.; ${{S}}/unity.sh",
+                        f"export S={d}; $S/unity.sh"]:
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(guard(cmd))
+            for cmd in [f"S={d}; $S/light.sh", "$S/unity.sh", f"S=$(mktemp -d); $S/unity.sh"]:
+                with self.subTest(cmd=cmd):
+                    self.assertFalse(guard(cmd))
+            size = subprocess.run([RUN, "--size", f"S={d}; $S/unity.sh PlayMode"], capture_output=True, text=True, env=BASE)
+            self.assertEqual(size.stdout.strip(), "big")
+
     def test_a_command_that_is_not_text_passes_without_an_error(self):
         with tempfile.TemporaryDirectory() as home:
             out = subprocess.run([sys.executable, "-I", GUARD], input=json.dumps({"tool_input": {"command": 5}}),
@@ -823,6 +837,11 @@ class TokenTest(unittest.TestCase):
     def test_a_wait_whose_shell_is_gone_leaves_the_queue(self):
         holder = subprocess.Popen([RUN, "sleep 8"], env=dict(self.env, RUNNER_POOL_SIZE="big", RUNNER_POOL_BIG="3"))
         try:
+            for _ in range(100):  # until it holds them, or the second run may take them first
+                if json.loads(subprocess.run([RUN, "--status", "--json"], capture_output=True, text=True,
+                                             env=self.env).stdout)["tokens_in_use"] == 3:
+                    break
+                time.sleep(0.1)
             shell = subprocess.Popen(["bash", "-c", f"{Q} 'echo ran' & echo $!; wait"], stdout=subprocess.PIPE, text=True,
                                      env=dict(self.env, RUNNER_POOL_SIZE="big"))
             pid = int(shell.stdout.readline())
@@ -1644,6 +1663,103 @@ class ScriptStepsTest(unittest.TestCase):
                 os.close(fd)
         _, err = p.communicate(timeout=30)
         self.assertEqual(p.returncode, 4, err)
+
+    def app_by_path(self):
+        # not a shell script: like the real app, its content says nothing about its size
+        make_hook(os.path.join(self.bin, "Unity"), f"#!{sys.executable}\nimport sys\n"
+                  "open('unity.txt', 'w').write(' '.join(sys.argv[1:]))\nsys.exit(6)\n")
+        return f'"{self.bin}/Unity" -batchmode -runTests "$1"\n'
+
+    def waits_for_tokens(self, cmd, made, code):
+        """Runs cmd while every token is held: its light step runs at once, `made` appears only after they are free."""
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = subprocess.Popen([RUN, cmd], cwd=self.dir, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            self.assertTrue(self.appears("light.txt", 5))
+            self.assertFalse(self.appears(made, 1.5))
+        finally:
+            for fd in held:
+                os.close(fd)
+        out, err = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, code, err)
+        return out
+
+    def test_a_script_named_through_a_variable_waits_for_an_app_it_starts_by_path(self):
+        self.script(self.app_by_path())
+        self.waits_for_tokens('echo light > light.txt; S=.; bash "$S/s.sh" "Play Mode"', "unity.txt", 6)
+        with open(os.path.join(self.dir, "unity.txt")) as f:
+            self.assertEqual(f.read().strip(), "-batchmode -runTests Play Mode")
+        with open(os.path.join(self.tokens, "runs.jsonl")) as f:
+            self.assertEqual([r["tokens"] for r in map(json.loads, f)], [3])
+
+    def test_a_script_written_by_the_same_command_waits_for_an_app_it_starts_by_path(self):
+        body = self.app_by_path()
+        self.waits_for_tokens(f"echo light > light.txt; S=.; cat > $S/new.sh <<'EOF'\n{body}EOF\nsh $S/new.sh x", "unity.txt", 6)
+
+    def test_a_script_that_runs_another_through_a_variable_leaves_only_that_one_waiting(self):
+        with open(os.path.join(self.dir, "inner.sh"), "w") as f:
+            f.write(self.app_by_path())
+        self.script('S=$(dirname "$0")\necho light > light.txt\nbash "$S/inner.sh" x\n')
+        self.waits_for_tokens("bash s.sh", "unity.txt", 6)
+
+    def test_a_script_run_directly_through_a_variable_waits_whole(self):
+        make_hook(os.path.join(self.dir, "s.sh"), "#!/bin/bash\necho light > light.txt\n" + self.app_by_path())
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = subprocess.Popen([RUN, "S=.; bash -c true; $S/s.sh x"], cwd=self.dir, env=self.env, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.PIPE, text=True)
+        try:
+            self.assertFalse(self.appears("light.txt", 1.5))
+        finally:
+            for fd in held:
+                os.close(fd)
+        _, err = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 6, err)
+
+    def test_a_shell_in_a_script_still_gets_its_text_its_input_and_its_steps(self):
+        self.script("bash -c 'echo \"$0:$1\"' a b\necho 'echo from-stdin' | bash -s\nbash <(echo 'echo from-fd')\n"
+                    "printf 'echo nested; vitest run\\n' > in.sh; bash $PWD/in.sh\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        p = subprocess.Popen([RUN, "S=.; bash $S/s.sh"], cwd=self.dir, env=self.env, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+        try:
+            self.assertFalse(self.appears("vitest.txt", 2.5))  # still queued, two scripts down
+        finally:
+            for fd in held:
+                os.close(fd)
+        out, err = p.communicate(timeout=30)
+        self.assertEqual((p.returncode, out.split()), (4, ["a:b", "from-stdin", "from-fd", "nested"]), err)
+
+    def test_a_wrapped_script_inside_a_script_does_not_wait_for_its_own_tokens(self):
+        with open(os.path.join(self.dir, "inner.sh"), "w") as f:
+            f.write(self.app_by_path())
+        self.script(f"{RUN} -- bash inner.sh x\n")
+        p = subprocess.run([RUN, "S=.; bash $S/s.sh"], cwd=self.dir, env=self.env, capture_output=True, text=True, timeout=20)
+        self.assertEqual(p.returncode, 6, p.stderr)
+
+    def test_a_shell_still_works_after_an_update_removed_this_version(self):
+        copy = os.path.join(self.dir, "old")
+        shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns("paseo", "tests"))
+        self.script("rm -rf old\nbash -c 'echo still-here'\n")
+        p = subprocess.run([os.path.join(copy, "scripts", "runner-pool"), "S=.; bash $S/s.sh"], cwd=self.dir, env=self.env,
+                           capture_output=True, text=True, timeout=20)
+        self.assertEqual((p.returncode, p.stdout.strip()), (0, "still-here"), p.stderr)
+
+    def test_a_commit_hook_found_through_env_does_not_queue(self):
+        self.push_repo("#!/bin/sh\nexit 0\n")
+        self.app_by_path()
+        make_hook(os.path.join(self.dir, ".git", "hooks", "pre-commit"),
+                  f"#!/usr/bin/env bash\n{self.bin}/Unity -batchmode\nexit 0\n")
+        make_hook(os.path.join(self.dir, ".git", "hooks", "pre-push"),
+                  f"#!/usr/bin/env bash\n{self.bin}/vitest run\nexit 0\n")
+        self.script("git -c user.name=t -c user.email=t@t commit -q --allow-empty -m y && git push -q origin HEAD:main\n")
+        held = [try_hold(os.path.join(self.tokens, f"tok{i}.lock")) for i in range(3)]
+        try:
+            p = subprocess.run([RUN, "S=.; bash $S/s.sh"], cwd=self.dir, env=self.env, capture_output=True, text=True, timeout=20)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertTrue(self.appears("unity.txt", 1) and self.appears("vitest.txt", 1))
+        finally:
+            for fd in held:
+                os.close(fd)
 
     def test_a_heavy_step_called_by_path_keeps_the_whole_script_waiting(self):
         self.script(f"echo light > light.txt\n{self.bin}/vitest run\n")

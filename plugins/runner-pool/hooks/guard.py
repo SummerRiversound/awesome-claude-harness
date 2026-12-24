@@ -260,6 +260,25 @@ def unread_script(w, cwd):
     return os.path.basename(w[0]) in SHELLS and bool(script_word(w)) and not script_file(w, cwd)
 
 
+def fill_vars(text, cmd):
+    """text with each $NAME that cmd sets once, to plain text, replaced by it: `S=/x; $S/build.sh` runs /x/build.sh."""
+    known, sets = {}, []
+    for seg in segments(strip_heredocs(cmd)):
+        for a in words_of(re.sub(r"\Aexport\s+", "", seg)):
+            if not ASSIGN.match(a):
+                break
+            sets.append(a.split("=", 1))
+    for name, value in sets:
+        value = _fill(value, known)
+        if [n for n, _ in sets].count(name) == 1 and not re.search(r"[$`]", value):
+            known[name] = value
+    return _fill(text, known)
+
+
+def _fill(text, known):
+    return re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: known.get(m[1] or m[2], m[0]), text)
+
+
 def script_file(w, cwd):
     """The file a shell will read and run for these words (bash f, sh -e f, ./f with a shell shebang), or None.
     `source f` is left out: it mostly loads rc and env files whose function bodies never run."""
@@ -286,6 +305,8 @@ def check(cmd, cwd, depth=0):
             BYPASS_OUTSIDE.append(seg)
         if not w:
             continue
+        if "$" in w[0]:
+            w = [fill_vars(w[0], cmd)] + w[1:]
         head = os.path.basename(w[0])
         if head == "cd" and len(w) > 1:
             cwd = os.path.join(cwd, os.path.expanduser(w[1]))
