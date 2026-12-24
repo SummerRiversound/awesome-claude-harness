@@ -4,6 +4,13 @@ Installed copies update only when `version` in `.claude-plugin/plugin.json` chan
 change to a file in this plugin folder (a skill, the manifest, the README) bumps it and adds an
 entry here. Versions before 1.10.2 are in the git history.
 
+## 1.11.1 — 2026-12-24
+- design-check asks for a failure table as a test when an entry point deletes for good or decides
+  a permission: each outside call fails in turn (raises, raises after the write took effect, keeps
+  failing for one target), and every row asserts that a success reply leaves nothing behind and
+  that a failed read never passes the permission check. A prose list of failure paths does not
+  replace it.
+
 ## 1.11.0 — 2026-12-22
 - ready-review grades the diff against the user's own request first. The spec source now takes
   the user's words from the conversation (or the brief of an unattended run), the linked issue,
