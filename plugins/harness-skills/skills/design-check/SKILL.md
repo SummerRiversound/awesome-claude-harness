@@ -7,6 +7,7 @@ description: Design checklist distilled from repeated code-review findings. Use 
 
 Rules reviewers kept raising. Go through every one before the first line of code and again before the PR; fix what fails, or write down in the PR why it stays.
 
+- **A design for the user's own app, web service or game meets `app-must-haves` before the first line of code.** The platform's features and maintained libraries come before own code, and the fun act and the finished look are in the first version, not under "later". Skip this one in a company, team or client repo.
 - **Dependencies point one way.** A base module that must import a module built on top of it means the design is upside down. Once you start adding type-only import stubs, lazy imports or protocol shells to dodge a cycle, stop and turn the direction around. A mixin that needs members of its host is better as a module function that takes the host as an argument.
 - **A shared guard lives at one entry point.** Put the check once in the base class's public method (template method) instead of copying it into every subclass. If you need a meta-test that checks no copy was missed, the copying is the cost.
 - **Design docs move with the code, in the same PR.** When a decision changes, change its line in the ADR or spec in that PR. Every place that repeats a number, list or name (overview, tables, QA notes, API descriptions) shows the same value.

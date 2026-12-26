@@ -8,7 +8,7 @@ Check that `claude --version` runs, and look in `claude plugin list` for `heavy-
 
 | Install name | What it gives |
 |---|---|
-| `harness-skills@awesome-claude-harness` | ready-review, session-retro, show-first, design-check skills |
+| `harness-skills@awesome-claude-harness` | app-must-haves, ready-review, session-retro, show-first, design-check skills |
 | `runner-pool@awesome-claude-harness` | Tests and builds from parallel sessions share the CPU instead of freezing the computer; afterwards add `"BASH_MAX_TIMEOUT_MS": "7200000"` to `env` in `~/.claude/settings.json` |
 | `goal-tree@awesome-claude-harness` | Goal tree and milestones before a big job |
 | `human-readable-reports@awesome-claude-harness` | Reports and PR bodies a person can read on the first pass |
