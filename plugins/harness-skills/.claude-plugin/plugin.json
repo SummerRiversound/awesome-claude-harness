@@ -1,8 +1,8 @@
 {
   "name": "harness-skills",
   "displayName": "Harness Skills",
-  "version": "1.11.1",
-  "description": "ready-review, session-retro, show-first and design-check: a review gate before a PR goes ready, a one-turn session retrospective, references before building a new look, and a design checklist before coding.",
+  "version": "1.12.0",
+  "description": "app-must-haves, ready-review, session-retro, show-first and design-check: a bar for the apps you make yourself, a review gate before a PR goes ready, a one-turn session retrospective, references before building a new look, and a design checklist before coding.",
   "author": {
     "name": "SummerRiversound",
     "url": "https://github.com/SummerRiversound"

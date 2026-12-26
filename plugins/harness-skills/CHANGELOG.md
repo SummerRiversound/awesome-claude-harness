@@ -4,6 +4,16 @@ Installed copies update only when `version` in `.claude-plugin/plugin.json` chan
 change to a file in this plugin folder (a skill, the manifest, the README) bumps it and adds an
 entry here. Versions before 1.10.2 are in the git history.
 
+## 1.12.0 — 2026-12-26
+- New skill app-must-haves: the bar for apps, web services and games you make as your own product.
+  Fun comes first, the look is redone until it holds up beside the best shipped products, and
+  interactions and technology start from the best that already exist. It stays out of company,
+  team and client repos.
+- show-first follows it in your own apps: more top products as references, and compare-and-fix
+  rounds that go on until the bar is met. The 2-round cap stays everywhere else, and so does the
+  one wait for your pick.
+- design-check holds a design for your own app against it before the first line of code.
+
 ## 1.11.1 — 2026-12-24
 - design-check asks for a failure table as a test when an entry point deletes for good or decides
   a permission: each outside call fails in turn (raises, raises after the write took effect, keeps
