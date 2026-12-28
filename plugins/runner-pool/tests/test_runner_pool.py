@@ -332,6 +332,11 @@ class RewriteTest(unittest.TestCase):
         with open(os.path.join(ROOT, "hooks", "hooks.json")) as f:
             self.assertIn("Monitor", json.load(f)["hooks"]["PreToolUse"][0]["matcher"].split("|"))
 
+    def test_the_hook_has_a_minute_so_a_busy_machine_does_not_let_heavy_commands_past_the_pool(self):
+        # Claude Code runs the command unwrapped when the hook times out. 13.6 s was seen at load 600 on 10 cores.
+        with open(os.path.join(ROOT, "hooks", "hooks.json")) as f:
+            self.assertGreaterEqual(json.load(f)["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"], 60)
+
 
 def size(label, cwd=None, **env):
     with tempfile.TemporaryDirectory() as d:
@@ -1040,7 +1045,8 @@ cd "$HOME" && exec bash -c "$*"
 """
 # Stands in for uv: `sync` counts itself, `run <tool>` runs the project's check.
 FAKE_UV = """#!/bin/bash
-case "$1" in sync) [ -f "$HOME/fail-sync" ] && exit 1; mkdir -p .venv && echo synced >> "$HOME/synced";; run) exec node check.js;; esac
+case "$1" in sync) [ -f "$HOME/fail-sync" ] && exit 1; mkdir -p .venv/bin && echo synced >> "$HOME/synced"
+  printf '#!/bin/sh\\nexec node check.js\\n' > .venv/bin/python; chmod +x .venv/bin/python;; run) exec node check.js;; esac
 """
 CHECK_JS = """const fs = require('fs');
 const read = f => fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : 'no';
@@ -1094,7 +1100,7 @@ class RemoteTest(unittest.TestCase):
                     os.close(fd)
                 self.held = None
 
-    def run_here(self, cmd, host="node", nodes=None, busy=True, args=(), **extra):
+    def run_here(self, cmd, host="node", nodes=None, busy=True, args=(), cwd=None, **extra):
         """Runs the command as a session would. `busy` keeps every token here taken for its first three seconds, so a
         check looks for a node (a check takes a free token here first) and still runs here if no node takes it."""
         with open(self.conf, "w") as f:
@@ -1110,7 +1116,7 @@ class RemoteTest(unittest.TestCase):
                    PATH=f"{self.bin}:{os.environ['PATH']}",
                    RUNNER_POOL_REMOTE_SSH=self.ssh, RUNNER_POOL_TOKENS="3", RUNNER_POOL_BIG="2", RUNNER_POOL_SMALL_LANE="0",
                    RUNNER_POOL_MEM_MIN="0", RUNNER_POOL_WAIT_MAX="30", **extra)
-        p = subprocess.run([RUN, *args, cmd], cwd=self.repo, capture_output=True, text=True, env=env, timeout=120)
+        p = subprocess.run([RUN, *args, cmd], cwd=cwd or self.repo, capture_output=True, text=True, env=env, timeout=120)
         out = os.path.join(self.repo, "out.txt")
         if not os.path.exists(out):
             return p, p.stdout
@@ -1179,6 +1185,48 @@ class RemoteTest(unittest.TestCase):
         p, out = self.run_here("CI=1 timeout 600 npm run type-check > out.txt 2>&1")
         self.assertIn("running on node", p.stderr)
         self.assertIn("a=changed", out)
+
+    def test_a_check_called_by_its_path_in_the_project_goes_to_the_node(self):
+        self.add_uv_lock()
+        p, out = self.run_here(".venv/bin/python -m pytest -q tests/unit > out.txt 2>&1")
+        self.assertIn("running on node", p.stderr)
+        self.assertIn("runner-pool-remote", out)  # the node's own environment ran it
+        self.assertIn("a=changed", out)
+        for cmd in ("node_modules/.bin/vitest run src", "./node_modules/.bin/tsc --noEmit", "uv run --frozen python -m pytest tests"):
+            with self.subTest(cmd=cmd):
+                p, _ = self.run_here(cmd + " > out.txt 2>&1")
+                self.assertIn("running on node", p.stderr)
+
+    def test_a_check_called_by_path_from_a_subfolder_stays_here(self):
+        # the node installs at the top of the repository only, so sub/.venv does not exist there
+        self.add_uv_lock()
+        sub = os.path.join(self.repo, "sub")
+        os.makedirs(os.path.join(sub, ".venv", "bin"))
+        make_hook(os.path.join(sub, ".venv", "bin", "python"), "#!/bin/sh\necho ran here\n")
+        p, out = self.run_here(".venv/bin/python -m pytest", cwd=sub)
+        self.assertNotIn("running on node", p.stderr)
+        self.assertIn("ran here", out)
+
+    def test_filters_after_a_check_run_here_and_the_check_on_the_node(self):
+        p, out = self.run_here("""npm run type-check 2>&1 | grep -E "a=|b=" | sed 's/a=changed/filtered/' | cut -c1-900""")
+        self.assertIn("running on node", p.stderr)
+        self.assertIn("filtered new=yes", out)
+        self.assertIn("runner-pool-remote", out)
+
+    def test_a_check_piped_into_a_program_that_is_no_filter_stays_here(self):
+        p, _ = self.run_here("npm run type-check 2>&1 | node -e 0")
+        self.assertNotIn("running on node", p.stderr)
+
+    def test_a_check_naming_an_ignored_file_stays_here(self):
+        # ignored files do not go over, so a config kept in one would be missing on the node
+        with open(os.path.join(self.repo, "out.txt"), "w") as f:
+            f.write("ignored")
+        for arg in ("-c out.txt", "--config=out.txt"):
+            with self.subTest(arg=arg):
+                with open(os.path.join(self.repo, "out.txt"), "w") as f:
+                    f.write("ignored")
+                p, _ = self.run_here(f"npm run type-check {arg}")
+                self.assertNotIn("running on node", p.stderr)
 
     def test_an_unreachable_remote_runs_the_check_here(self):
         p, out = self.run_here("npm run type-check > out.txt 2>&1", host="down")

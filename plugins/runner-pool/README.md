@@ -116,7 +116,9 @@ attach over ssh take runs too. The details:
    runs to a machine while whole suites stay here. `batch_max=N` keeps a batch that reaches more than
    N test files here as well, since a related or folder run can reach a third of the suite.
    - What goes: whole checks that only read the tree (type check, full unit run, lint without
-     fixes; `uv run pytest` and `uv run pyright` in a uv project). The working tree as it is,
+     fixes; `uv run pytest` and `uv run pyright` in a uv project), also called by path from the top of the
+     repository (`node_modules/.bin/vitest run`, `.venv/bin/python -m pytest`). Pipes into text filters
+     (`tail`, `grep`, `sed`, `cut` and the like) run here. The working tree as it is,
      uncommitted edits included, goes over as a git snapshot on top of the newest commit under HEAD
      that `origin` has. The node fetches that commit from `origin` over its own connection, so only
      the changes since cross the link between the machines; a node that cannot fetch it (no access
@@ -137,8 +139,8 @@ attach over ssh take runs too. The details:
      `kinds=` and how much at once with `slots=`. A node that does not answer is
      skipped for two minutes, and a repository whose install fails on a node runs elsewhere for
      30 minutes; either way the check tries the next node, then the tokens here.
-   - What stays here: commands that write files (`--fix`, `-u`, `--write`, coverage), commits and
-     pushes, e2e runs, and everything when no node is free.
+   - What stays here: commands that write files (`--fix`, `-u`, `--write`, coverage), checks that name a
+     file git ignores (it does not go over), commits and pushes, e2e runs, and everything when no node is free.
 7. Every run appends one line to `~/.cache/runner-pool/runs.jsonl`: where it ran, seconds waited and
    run, exit code, and why it stayed here. The log keeps the last week. `runner-pool --status --json` adds each node (host, slots,
    its runs, down or not, load), the log's path, and for each running run the file its output is
