@@ -5,6 +5,14 @@ change to a file the Claude Code plugin ships (hook, script, skill, manifest, RE
 adds an entry here. The Paseo panel under `paseo/` has its own version in `paseo/paseo-plugin.json`.
 Versions before 2.17.1 are in the git history.
 
+## 2.20.0 — 2026-12-28
+- More checks go to a node when they would wait here: ones called by path at the top of the repository
+  (`node_modules/.bin/vitest run`, `.venv/bin/python -m pytest`), `uv run python -m pytest`, and checks piped into
+  `grep`, `rg`, `sed`, `cut`, `sort`, `uniq`, `wc` or `tr`. The filters run here.
+- A check that names a file git ignores stays here, since ignored files do not go over to the node.
+- The hook has 60 seconds instead of 10. On an overloaded machine it ran out of time, and Claude Code then
+  started the heavy command outside the pool, which loaded the machine further.
+
 ## 2.19.0 — 2026-12-24
 - An app a script starts by its full path (Unity, `.venv/bin/pytest`) now queues when the script is named
   through a variable (`bash $S/test.sh`) or written by the same command. `bash` and `sh` called by name

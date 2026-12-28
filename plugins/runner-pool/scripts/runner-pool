@@ -42,9 +42,10 @@ has waited RUNNER_POOL_WAIT_MAX seconds (default 1800) says who holds the tokens
 whose caller is gone (the shell that started it, or the session above that shell) leaves the queue with exit 129.
 
 Nodes, other machines reached by ssh, take whole checks that only read the tree (npm run type-check / lint / test, vitest run
-or related, tsc, eslint, uv run pytest / pyright, optionally after timeout N, nice or VAR=value; not with --fix, -u, --write,
---coverage, --changed or a path of this machine; output
-redirections and a pipe into tail or head stay here). ~/.config/runner-pool/nodes lists them, one line each:
+or related, tsc, eslint, uv run pytest / pyright, also called as node_modules/.bin/... or .venv/bin/... at the top of the
+repository, optionally after timeout N, nice or VAR=value; not with --fix, -u, --write,
+--coverage, --changed, a path of this machine or a file git ignores; output
+redirections and pipes into text filters such as tail, grep, sed or cut stay here). ~/.config/runner-pool/nodes lists them, one line each:
 <ssh host> [slots=N] [workers=N] [checks=npm,uv] [kinds=check,lint,test,batch,suite] [batch_max=N] (slots default 2; checks=npm keeps Python
 checks off a node that runs them slowly or differently; kinds= lists the kinds of check it takes: type checks, lint,
 narrowed tests, related or folder runs reaching more than 20 test files, whole suites; all by default; batch_max=N takes
@@ -189,15 +190,18 @@ REMOTE_SSH = os.environ.get("RUNNER_POOL_REMOTE_SSH", "ssh -o BatchMode=yes -o C
                             "-o ControlPersist=600 -o ControlPath=~/.ssh/runner-pool-%C")
 # timeout N, nice and VAR=value may lead the command; they run on the node too.
 REMOTE_OK = re.compile(r"(?:(?:g?timeout\s+\S+|nice(?:\s+-n\s+\S+)?|[A-Za-z_]\w*=\S*)\s+)*"
-                       r"(?:npx\s+)?(?:npm\s+(?:run\s+)?(?:type-?check|lint|test)|vitest\s+(?:run|related)|tsc|eslint|"
-                       r"(?P<uv>uv\s+run\s+(?:--\S+\s+)*(?:pytest|pyright)))(?=\s|$)")
+                       r"(?:npx\s+|(?:\./)?(?:node_modules/\.bin/|(?=\.venv/)))?"
+                       r"(?:npm\s+(?:run\s+)?(?:type-?check|lint|test)|vitest\s+(?:run|related)|tsc|eslint|"
+                       r"(?P<uv>(?:uv\s+run\s+(?:--\S+\s+)*|\.venv/bin/)(?:python3?\s+-m\s+)?(?:pytest|pyright)))(?=\s|$)")
 # Ports Docker publishes here ("127.0.0.1:55432->5432/tcp"): a test on the node reaches them at the same port.
 DOCKER_PORT = re.compile(r"(?:^|,\s*)(?:127\.0\.0\.1|0\.0\.0\.0|\[?::\]?):(\d+)->")
 # Writes files back, watches, or names a path or variable of this machine.
 REMOTE_NO = re.compile(r"\s(?:--fix|-u|--update|--write|--watch|--coverage|--changed|--outputFile|--output-file)"
                        r"(?=[\s=]|$)|[$`~]|[\s=]/")
-# The check, then only output redirections or a pipe into tail/head, which stay on this machine.
-REMOTE_SPLIT = re.compile(r"(?P<cmd>[^|<>&;()]+?)(?P<rest>(?:\s*\d?>>?&?\s*[^\s|&;<>]+|\s*\|\s*(?:tail|head)\b[^|&;<>]*)*)\s*")
+# The check, then only output redirections or pipes into text filters, which stay on this machine.
+REMOTE_SPLIT = re.compile(r"(?P<cmd>[^|<>&;()]+?)(?P<rest>(?:\s*\d?>>?&?\s*[^\s|&;<>]+|"
+                          r"\s*\|\s*(?:tail|head|e?grep|rg|sed|cut|sort|uniq|wc|tr)(?=\s|$)"
+                          r"(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\\.|[^|&;<>'\"\\])*)*)\s*", re.S)
 
 
 def tok(i):
@@ -1585,6 +1589,13 @@ def top_level_steps(text):
     return None if quote or depth else out + [cur]
 
 
+def names_ignored(cmd):
+    """Whether the command names an existing file or folder git ignores: those do not go over to a node."""
+    paths = [p for w in cmd.split() for p in [w.strip("'\"").rpartition("=")[2]]
+             if p and not re.match(r"(?:\./)?(?:node_modules/\.bin|\.venv/bin)/", p) and os.path.exists(p)]
+    return bool(paths and git_out("check-ignore", "--", *paths))
+
+
 def remote_plan(argv, label):
     """What to run on the node and where it lives here, or None when this check stays here. One step of a
     chain may go: the check, while the light steps around it (echo, tail, rg on its log) run here."""
@@ -1608,6 +1619,10 @@ def remote_plan(argv, label):
     i, m, lock = found
     top = git_out("rev-parse", "--show-toplevel")
     if not top or not os.path.isfile(os.path.join(top, lock)):
+        return None
+    if re.search(r"(?:^|\s)(?:\./)?(?:node_modules/\.bin|\.venv/bin)/", m["cmd"]) and os.path.realpath(".") != os.path.realpath(top):
+        return None  # the node installs at the top of the repository only
+    if names_ignored(m["cmd"]):
         return None
     # Named after the repository, not the worktree: every worktree of it reuses the node's installed dependencies.
     common = git_out("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=top) or os.path.join(top, ".git")
