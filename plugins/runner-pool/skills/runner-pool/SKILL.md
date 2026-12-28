@@ -20,7 +20,8 @@ and 1 worker; git commands (a commit or push too, whatever its hooks run: they a
 them) and package installs (`npm ci`) take none and start at once. The hook leaves git, linters, `npm run lint`
 and a run of one test file unwrapped; an explicit `-n N` or `--workers N` takes N tokens (up to the
 tokens outside the lane). Playwright always counts as big, and so do Unity `-batchmode`, `xcodebuild`, `blender -b`,
-`expo run:* --no-bundler` and `ffmpeg` encodes. `runner-pool --size <command>` prints which
+`expo run:* --no-bundler` and `ffmpeg` encodes (joining single pictures into one starts at once). `pre-commit run`
+takes 3 tokens, or 1 when it names one scanner or linter hook (`pre-commit run semgrep --files a.py`). `runner-pool --size <command>` prints which
 size a command gets. Two tokens (the small-run lane) are kept for 1-token runs, so a small run
 starts at once while a lane token is free, even with big runs queued. Big runs wait in arrival
 order, and the first one waiting keeps each shared token as it frees up; with the lane full, a

@@ -236,9 +236,22 @@ def wrapped(seg):
     return w[0] if len(w) == 1 else rest
 
 
+STILL = re.compile(r"[^*?%]+\.(?:png|jpe?g|bmp)", re.I)  # one picture, not a numbered or globbed run of frames
+
+
+def joins_stills(w):
+    """An ffmpeg call that only reads single pictures and writes one: about a second, unlike an encode."""
+    if os.path.basename(w[0]) != "ffmpeg":
+        return False
+    w = re.sub(r"\d?[<>]{1,2}&?\s*\S+", "", " ".join(w)).split()  # redirects are not files ffmpeg reads or writes
+    inputs = [w[i + 1] for i, a in enumerate(w[:-1]) if a == "-i"]
+    media = [a for a in w[1:] if re.fullmatch(r"[^-=]\S*\.[A-Za-z]\w{1,4}", a)]
+    return all(STILL.fullmatch(a) for a in inputs + media + w[-1:])
+
+
 def is_light(w):
     names = [os.path.basename(a) for a in w]
-    return (any(a in LIGHT or a.endswith(":watch") for a in w[1:])
+    return (joins_stills(w) or any(a in LIGHT or a.endswith(":watch") for a in w[1:])
             or any(n in LIGHT_BY_TOOL and LIGHT_BY_TOOL[n] & set(w[i + 1:]) for i, n in enumerate(names))
             or any(n in ("vitest", "cargo") and w[i + 1:i + 2] in (["list"], ["dev"], ["watch"])
                    for i, n in enumerate(names)))

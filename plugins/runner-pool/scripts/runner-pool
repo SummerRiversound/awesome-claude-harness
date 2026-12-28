@@ -403,6 +403,26 @@ def count_related(root, targets):
     return sum(1 for f in seen if TEST_FILE.search(f))
 
 
+# One scanner or linter picked out of a pre-commit config: seconds, like the tool run by hand. Any other hook, or no
+# hook named, may be a whole suite.
+LIGHT_HOOK = re.compile(r"(?:trivy|gitleaks|semgrep|prettier|eslint|ruff|markdownlint)(?:-[\w-]+)?")
+PRE_COMMIT = re.compile(r"\bpre-commit\s+run\b(.*)", re.S)
+PRE_COMMIT_FLAGS = {"-v", "--verbose", "-a", "--all-files", "--show-diff-on-failure", "--fail-fast"}  # these take no value
+
+
+def light_hook(args):
+    """Whether `pre-commit run <args>` runs one light hook. Over the whole tree only the scanners that stay short do."""
+    words, i = args.split(), 0
+    while i < len(words):
+        if words[i] == "--files":
+            return False  # the rest are files: no hook is named before them
+        if not words[i].startswith("-"):
+            whole = "-a" in words or "--all-files" in words
+            return bool(LIGHT_HOOK.fullmatch(words[i])) and (not whole or words[i].startswith(("trivy", "gitleaks")))
+        i += 1 if words[i] in PRE_COMMIT_FLAGS or "=" in words[i] else 2
+    return False
+
+
 def need_of(label):
     """Tokens the command needs, from its text."""
     s = os.environ.get("RUNNER_POOL_SIZE", "").lower()
@@ -441,6 +461,11 @@ def need_of(label):
             return False  # spreads over its own workers whatever the filter
         if GIT.search(seg) or COMMIT.search(seg) or INSTALL.search(seg):
             return True  # its hooks lint staged files; an install mostly downloads and writes files
+        hook = PRE_COMMIT.search(seg)
+        if hook and light_hook(hook.group(1)):
+            return True
+        if re.search(r"\bffmpeg\s", seg):
+            return guard().check(seg, cwd)[0] is None  # a still frame or a probe
         lint = LINTER.search(seg)
         if lint:  # small only when every path is a named file: not `.`, a directory or a glob
             paths = [a for a in lint.group(1).split() if not a.startswith("-") and not a.isdigit()]
