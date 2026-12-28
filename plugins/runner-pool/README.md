@@ -65,7 +65,8 @@ attach over ssh take runs too. The details:
    suite; a run pointed at folders counts the test files they hold the same way, and stays a whole suite when
    they hold half the project's test files or more; `jest --findRelatedTests` stays big; a test runner's `$(cat list)` counts as the files it names when the list holds at most 20 files
    of this folder, and is then sent to a node like them) and a formatter or linter on named files (or on `$(cat list)` or
-   `$(git diff --name-only ...)`) take 1, and so does a command whose tools it cannot name (one node script);
+   `$(git diff --name-only ...)`) take 1, and so do `pre-commit run` naming one scanner or linter hook (trivy,
+   gitleaks, semgrep, eslint and the like) and a command whose tools it cannot name (one node script);
    a shell script is sized by what it runs. Git commands and package installs (`npm ci`, `pnpm install`) cost
    nothing and start at once, a commit or push even when its hooks run checks; a chain that also runs a test or
    build pays for that part as usual. Two tokens are

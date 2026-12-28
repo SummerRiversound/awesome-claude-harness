@@ -104,6 +104,20 @@ class GuardTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(guard(cmd))
 
+    def test_ffmpeg_joining_still_images_into_one_starts_at_once(self):
+        for cmd in ['ffmpeg -v error -y -i m1.jpeg -i m2.jpeg -filter_complex "[0][1]hstack" $T/mm.jpg',
+                    "ffmpeg -y -i a.png -vf scale=640:-1 b.PNG 2>/dev/null", "ffmpeg -i a.png b.jpg > log.txt 2>&1"]:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(guard(cmd))
+
+    def test_ffmpeg_reading_a_video_or_a_run_of_frames_still_queues(self):
+        for cmd in ["ffmpeg -i a.mp4 -vf fps=1,tile=8x8 sheet.png", "ffmpeg -i a.mp4 f-%03d.png", "ffmpeg -i f-%03d.png out.mp4",
+                    "ffmpeg -pattern_type glob -i '*.png' out.png", "ffmpeg -i a.png -i b.mp4 out.png",
+                    "ffmpeg -loop 1 -i a.png -t 5 out.mp4", 'ffmpeg -i "$1" out.png', "ffmpeg -i a.png b.png c.mp4",
+                    "ffmpeg -f lavfi -i testsrc out.png"]:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(guard(cmd))
+
     def test_app_builds_renders_and_encodes_take_a_big_share(self):
         def size(cmd):
             return subprocess.run([RUN, "--size", cmd], capture_output=True, text=True, env=BASE).stdout.split()[0]
@@ -112,7 +126,8 @@ class GuardTest(unittest.TestCase):
                     "npx expo run:ios --no-bundler", "./gradlew assembleDebug"]:
             with self.subTest(cmd=cmd):
                 self.assertEqual(size(cmd), "big")
-        for cmd in ["python3 render.py blender/out.png", "node xr/Unity/check.mjs"]:  # only names the app in a path
+        for cmd in ["python3 render.py blender/out.png", "node xr/Unity/check.mjs",  # only names the app in a path
+                    "ffmpeg -i a.png -i b.png -filter_complex hstack c.png; bash $S/x.sh"]:
             with self.subTest(cmd=cmd):
                 self.assertEqual(size(cmd), "small")
 
@@ -464,6 +479,26 @@ class SizeTest(unittest.TestCase):
             make_hook(os.path.join(d, ".git", "hooks", "pre-push"))
             self.assertEqual(size("npx vitest run && git push", d), "big")
             self.assertEqual(size("npx vitest run src/a.test.ts && git push", d), "small")
+
+
+class PreCommitSizeTest(unittest.TestCase):
+    def test_one_scanner_or_linter_hook_is_small(self):
+        for cmd in ["pre-commit run semgrep --files a.py b.py", "uv run pre-commit run --hook-stage pre-push trivy-fs --all-files",
+                    "uv run --no-project --with pre-commit pre-commit run eslint 2>&1 | tail -5",
+                    "pre-commit run trivy-fs --hook-stage pre-push --from-ref origin/main --to-ref HEAD",
+                    "pre-commit run gitleaks --from-ref=origin/main --to-ref=HEAD", "SKIP=x pre-commit run markdownlint-cli2",
+                    "pre-commit run --verbose semgrep --files a.py",
+                    "pre-commit run prettier --files $(git diff --name-only main)"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(size(cmd), "small")
+
+    def test_every_other_pre_commit_run_stays_big(self):
+        for cmd in ["pre-commit run", "pre-commit run --all-files", "pre-commit run --hook-stage pre-push --from-ref a --to-ref b",
+                    "pre-commit run pytest --hook-stage pre-push", "pre-commit run --files semgrep", "pre-commit run semgrep -a",
+                    "pre-commit run eslint --all-files", "pre-commit run --hook-stage semgrep",
+                    "pre-commit run semgrep --files a.py; npm test"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(size(cmd), "big")
 
 
 class RelatedSizeTest(unittest.TestCase):

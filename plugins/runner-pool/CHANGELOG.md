@@ -5,6 +5,14 @@ change to a file the Claude Code plugin ships (hook, script, skill, manifest, RE
 adds an entry here. The Paseo panel under `paseo/` has its own version in `paseo/paseo-plugin.json`.
 Versions before 2.17.1 are in the git history.
 
+## 2.20.1 — 2026-12-28
+- `ffmpeg` that only joins or converts single pictures into one (`-i a.png -i b.png ... out.jpg`) starts at once. It
+  counted as an encode, and a session sat for half an hour behind whole suites for a one-second call. Reading a video,
+  numbered frames or a glob still queues.
+- `pre-commit run <hook>` naming one scanner or linter (trivy, gitleaks, semgrep, prettier, eslint, ruff, markdownlint)
+  takes 1 token instead of 3, so it uses the small-run lane. With `--all-files` only trivy and gitleaks do. Any other
+  hook, and a run that names none, stays big.
+
 ## 2.20.0 — 2026-12-28
 - More checks go to a node when they would wait here: ones called by path at the top of the repository
   (`node_modules/.bin/vitest run`, `.venv/bin/python -m pytest`), `uv run python -m pytest`, and checks piped into
