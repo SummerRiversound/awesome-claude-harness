@@ -5,6 +5,12 @@ change to a file the Claude Code plugin ships (hook, script, skill, manifest, RE
 adds an entry here. The Paseo panel under `paseo/` has its own version in `paseo/paseo-plugin.json`.
 Versions before 2.17.1 are in the git history.
 
+## 2.20.3 — 2026-12-29
+- A script whose steps queue one by one now stops what it left running with `&` when it ends, as a plain run always
+  did. A dev server, or a check still running or waiting in the background, used to outlive the script. The same goes
+  for a light step next to a check that ran on a node. To keep a server for later use, start it in a call that runs
+  no check.
+
 ## 2.20.2 — 2026-12-29
 - A wrapped command that the hook in `RUNNER_POOL_INNER_HOOK` did not answer for in time is denied, with a message to
   run it again. It went through unchecked, so a guard slowed down by a busy machine or a hung `git` protected nothing.
