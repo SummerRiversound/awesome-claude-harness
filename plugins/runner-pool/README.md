@@ -89,7 +89,9 @@ attach over ssh take runs too. The details:
    them, while the light steps around it run at once.
 3. The run gets as many worker processes as tokens: it sets the caps vitest, pytest-xdist,
    cargo, make and gradle read, adds `--maxWorkers` or `--workers` for jest and Playwright, `-t` for Blender and `-jobs` for xcodebuild, and
-   sets `RUNNER_POOL_WORKERS` for anything else.
+   sets `RUNNER_POOL_WORKERS` for anything else. A build or render that
+   runs no tests also gets a lower priority, so on a full machine servers and apps go first
+   (`RUNNER_POOL_LOW_BUILDS=0` turns it off).
 4. When the run ends, its whole process group is stopped, so no test workers are left behind.
 5. A plain `npm ci` (quiet flags, `--prefix`, output redirections) that succeeds leaves a stamp of
    what it installed in `node_modules`: the lock, the dependency fields of `package.json` and the

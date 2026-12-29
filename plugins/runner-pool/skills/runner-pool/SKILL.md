@@ -79,6 +79,7 @@ That file is read on every run and every hook call, so a change there reaches se
 | `RUNNER_POOL_TOKENS` | cores minus 1 | Size of the shared pool |
 | `RUNNER_POOL_BIG` | 3 | Tokens and workers for a whole suite or build (at most the tokens outside the lane) |
 | `RUNNER_POOL_SMALL_LANE` | 2 | Tokens only 1-token runs may take; big runs hold at most the rest |
+| `RUNNER_POOL_LOW_BUILDS` | 1 | A build or render that names no test runs at a lower priority (utility class on macOS, nice 10 on Linux), so servers and apps go first on a full machine; 0 turns it off. Does not reach a Gradle daemon already running |
 | `RUNNER_POOL_MEM_MIN` | 15 | A new run waits while free memory is under this percent, or macOS reports memory pressure, and someone else is running; 0 turns both off |
 | `RUNNER_POOL_SUITES` | 1 | Whole test suites (a test runner no file, filter or `related` narrows) running at once on this machine |
 | `RUNNER_POOL_SUITE_MEM` | 0 (off) | GiB one whole suite reaches here. A further suite starts only while free memory covers it plus what the running suites have yet to grow into |
