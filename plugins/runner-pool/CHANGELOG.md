@@ -5,6 +5,13 @@ change to a file the Claude Code plugin ships (hook, script, skill, manifest, RE
 adds an entry here. The Paseo panel under `paseo/` has its own version in `paseo/paseo-plugin.json`.
 Versions before 2.17.1 are in the git history.
 
+## 2.21.0 — 2026-12-29
+- A build or render that runs no tests (Gradle assemble, xcodebuild build, Unity, Blender, ffmpeg, `npm run build`)
+  gets a lower priority, so on a full machine servers and apps go first. A local server stopped answering while
+  builds and tests from several sessions kept every core busy. macOS uses its utility class, since there a niced
+  process got as much CPU as any other. Tests keep their priority: starved of CPU, the ones that measure time fail.
+  `RUNNER_POOL_LOW_BUILDS=0` turns it off.
+
 ## 2.20.3 — 2026-12-29
 - A script whose steps queue one by one now stops what it left running with `&` when it ends, as a plain run always
   did. A dev server, or a check still running or waiting in the background, used to outlive the script. The same goes

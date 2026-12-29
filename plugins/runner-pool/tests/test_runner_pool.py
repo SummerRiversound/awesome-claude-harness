@@ -742,6 +742,35 @@ class TokenTest(unittest.TestCase):
     def test_a_run_within_its_limit_keeps_its_exit_code(self):
         self.assertEqual(self.limited("exit 3", 30)[0].returncode, 3)
 
+    def gives_way(self, *argv, **env):
+        for tool in ("gradlew", "pytest"):
+            make_hook(os.path.join(self.dir, tool), "#!/bin/sh\nps -o pri=,nice= -p $$\n")
+        p = subprocess.run([RUN, *argv], capture_output=True, text=True, timeout=60, cwd=self.dir,
+                           env=dict(self.env, PATH=f"{self.dir}:{os.environ['PATH']}", **env))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        pri, nice = map(int, p.stdout.split())
+        return pri <= 20 if sys.platform == "darwin" else nice >= 10  # macOS: 31 at most as usual, 20 in the utility class
+
+    def test_a_build_gives_way_to_other_programs(self):
+        with open(os.path.join(self.dir, "release.sh"), "w") as f:
+            f.write("./gradlew :app:assembleRelease\n")
+        self.assertTrue(self.gives_way("--", "gradlew", ":app:assembleRelease"))
+        self.assertTrue(self.gives_way("gradlew bundleRelease -Pimage=app:latest"))
+        self.assertTrue(self.gives_way("--", "bash", "release.sh"))
+        self.assertFalse(self.gives_way("--", "gradlew", ":app:assembleRelease", RUNNER_POOL_LOW_BUILDS="0"))
+
+    def test_a_run_with_tests_in_it_keeps_its_priority(self):
+        with open(os.path.join(self.dir, "check.sh"), "w") as f:
+            f.write("true ./gradlew :app:assembleDebug\n./gradlew connectedAndroidTest\n")
+        self.assertFalse(self.gives_way("--", "pytest", "a_test.py"))
+        self.assertFalse(self.gives_way("true gradlew assembleDebug; pytest a_test.py"))
+        self.assertFalse(self.gives_way("--", "bash", "check.sh"))
+
+    def test_a_missing_build_tool_is_still_reported(self):
+        p = subprocess.run([RUN, "--", "no-such/gradlew", "assembleRelease"], capture_output=True, text=True, timeout=60, env=self.env)
+        self.assertEqual(p.returncode, 127)
+        self.assertIn("command not found: no-such/gradlew", p.stderr)
+
     def test_waiting_for_tokens_does_not_count_toward_the_limit(self):
         held = [try_hold(os.path.join(self.dir, f"tok{i}.lock")) for i in range(3)]
         threading.Timer(4, lambda: [os.close(fd) for fd in held]).start()

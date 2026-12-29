@@ -27,6 +27,8 @@ The run gets as many worker processes as tokens through RUNNER_POOL_WORKERS and 
 pytest-xdist (-n auto), cargo, Rust tests, make and gradle read; jest and playwright read no
 environment cap, so in argv form runner-pool appends --maxWorkers or --workers itself. When the run
 ends its whole process group is stopped, including anything it started in the background.
+A build that runs no tests gets a lower priority (RUNNER_POOL_LOW_BUILDS=0 turns that off), so on a full
+machine servers and apps go first. Tests keep theirs: starved of CPU, the ones that measure time fail.
 
 RUNNER_POOL_SMALL_LANE tokens (default 2) are kept for 1-token runs: big runs hold at most the rest,
 and a small run takes a lane token whenever one is free. Big runs queue in arrival order and the
@@ -133,6 +135,7 @@ SHARED = TOKENS - LANE  # tokens 0..SHARED-1 are for any run, the rest only for 
 BIG = max(1, min(SHARED, env_int("RUNNER_POOL_BIG", 3)))
 WAIT_MAX = env_int("RUNNER_POOL_WAIT_MAX", 1800)
 MEM_MIN = env_int("RUNNER_POOL_MEM_MIN", 15)
+LOW_BUILDS = env_int("RUNNER_POOL_LOW_BUILDS", 1)
 SUITES = max(1, env_int("RUNNER_POOL_SUITES", 1))
 try:  # GiB a whole suite reaches here; with it, a further suite starts only when memory has room for it
     SUITE_MEM = max(0.0, float(os.environ.get("RUNNER_POOL_SUITE_MEM", "0") or 0))
@@ -1056,6 +1059,25 @@ def is_suite(label, need):
         return False
     return any(RUNNER.search(x) and not FILTER.search(x) and not RELATED.search(x) and runs_a_tool(x)
                and folder_tests(x, os.getcwd()) is None for x in runner_segments(label))
+
+
+BUILD = re.compile(r"\bgradlew?\b.*(?:assemble|bundle|compile)|\bxcodebuild\b.*\s(?:build|archive)\b|"
+                   r"\b(?:vite|next|cargo|docker|go|dotnet|swift)\s+build\b|\b(?:npm|pnpm|yarn|bun)(?:\s+run)?\s+build\b|"
+                   r"\s-batchmode\b|\b[Bb]lender[\"']?\s(?:.*\s)?(?:-b|--background)\b|\bffmpeg\s|\bexpo\s+run:", re.I)
+TESTS = re.compile(r"(?<!la)test|jest|mocha|playwright|e2e", re.I)  # `image:latest` is no test
+
+
+def is_build(label):
+    """A build or render that names no test, in the command or in the shell scripts it runs."""
+    cwd = os.getcwd()
+    text = "\n".join([label] + [shell_script(x, cwd) or "" for x in pieces(label)])
+    return bool(BUILD.search(text)) and not TESTS.search(text)
+
+
+def lowered():
+    """The prefix that lets other programs go first. macOS schedules a niced process like any other, so it takes the
+    utility class there."""
+    return ["/usr/sbin/taskpolicy", "-c", "utility"] if sys.platform == "darwin" else ["nice", "-n", "10"]
 
 
 def suite_path(i):
@@ -2091,10 +2113,12 @@ def run(argv):
                GRADLE_OPTS=(os.environ.get("GRADLE_OPTS", "") + f" -Dorg.gradle.workers.max={n}").strip(),
                **vitest) if not free else None
     keep = list(mine.values()) + ([svc] if svc is not None else [])
+    cmd = ["bash", "-c", argv[0]] if shell else worker_args(argv, n)
+    if need and LOW_BUILDS and is_build(label) and shutil.which(cmd[0]):
+        cmd = lowered() + cmd
     try:
         # The child keeps the lock fds: if this wrapper is SIGKILLed, the tokens stay taken until the run ends.
-        child = subprocess.Popen(["bash", "-c", argv[0]] if shell else worker_args(argv, n), env=env,
-                                 start_new_session=True, pass_fds=keep)
+        child = subprocess.Popen(cmd, env=env, start_new_session=True, pass_fds=keep)
     except FileNotFoundError:
         print(f"[runner-pool] command not found: {argv[0]}", file=sys.stderr)
         sys.exit(127)
