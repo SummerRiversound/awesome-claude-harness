@@ -5,7 +5,7 @@ description: "The bar for apps, web services and games the user makes as their o
 
 # App must-haves
 
-Six rules that come before every other quality rule when the user makes their own app, web service or game. A build that passes every test and misses one of these is not done.
+Six rules that come before every other quality rule when the user makes their own app, web service or game. A build that passes every test and misses one of these is not done. Once the user says to ship, the five shipping conditions below decide instead.
 
 1. **Using it is fun.** This matters most. The fun sits in the act the user repeats, not only on a result screen. What form it takes follows the app and the times: game juice, things pouring out, numbers and collections that grow, surprise, playing with friends.
 2. **The look is top-tier, and you repeat until it is.** Nothing that reads as a prototype, a mockup or AI-made ships.
@@ -23,8 +23,8 @@ Start from whichever stage the task is in. When an earlier stage left nothing to
 | Plan | Start with who uses it, when and why, and whether it is meant to earn money or to make the maker known. Name the one act users repeat most and three different kinds of fun it could carry; choose one and say why. Name at least five top products to start from, what to take from each, and what their low reviews complain about. Put the look and the fun in the first version's scope, never under "later". Search the target stores for a name before proposing it; an empty result is searched again with other words. |
 | Design | Collect real screens of those products, with links. For each interaction (tap, drag, undo, first run, empty, waiting, paying, sharing) write down whose version you start from and why it is the best. |
 | Build | Use the platform's own features and widely used, maintained libraries before writing your own; check the licence allows a shipped product. Build the repeated act first, with its motion, feedback and sound. |
-| Review | Judge the six rules first, then bugs. Run the real thing and use it; reading code cannot tell whether it is fun. Run every platform it ships on, and look from every position and state a user can reach. Check zoomed-in against the flaws found in earlier builds. Reproduce a reported broken screen on the shipped build or a real device before naming a cause. Walk every screen with [references/screens.md](references/screens.md) until nothing breaks it. Name what reads as a prototype or AI-made, and the top product each weak spot should be measured against. A miss on any of them means "not ready". |
-| Release | Hold the icon, store images, empty, error, loading and payment screens to the same bar. No placeholder text or art is left. Put the build where the owner can try it on their own device (a tester group or a preview link) before calling it ready. |
+| Review | Judge the six rules first, then bugs. Run the real thing and use it; reading code cannot tell whether it is fun. Run every platform it ships on, and look from every position and state a user can reach. Check zoomed-in against the flaws found in earlier builds. Reproduce a reported broken screen on the shipped build or a real device before naming a cause. Walk every screen with [references/screens.md](references/screens.md) until nothing breaks it. Name what reads as a prototype or AI-made, and the top product each weak spot should be measured against. A miss on any of them means "not ready", unless the user has said to ship and the shipping conditions hold. |
+| Release | Hold the icon, store images, empty, error, loading and payment screens to the same bar. No placeholder text or art is left. Put the build where the owner can try it on their own device (a tester group or a preview link) before calling it ready; uploading to a store's tester track or an update channel still needs its own approval. |
 
 ## Fun
 
