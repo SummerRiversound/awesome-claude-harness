@@ -1,6 +1,6 @@
 ---
 name: show-first
-description: Reference-first loop for a look the user judges by eye in their own apps: a new screen, sprite, icon, illustration, map style or store screenshots. Use before building it, or when the user says 먼저 보여줘, 레퍼런스, 구리다, or names an app to match. Not when a Figma or design spec already decides the look, not in team repos unless asked, not for a small tweak (one colour, one spacing) to a look that already meets the bar.
+description: "Reference-first loop for a look the user judges by eye in their own apps: a new screen, sprite, icon, illustration, map style or store screenshots. Use before building it, or when the user says 먼저 보여줘, 레퍼런스, 구리다, or names an app to match. Not when a Figma or design spec already decides the look, not in team repos unless asked, not for a small tweak (one colour, one spacing) to a look that already meets the bar."
 ---
 
 # Show first
@@ -25,6 +25,6 @@ In the user's own app, web service or game, read `app-must-haves` first: it sets
 ## Looking
 
 6. Render the real thing on the current tree with the `run` skill, at two sizes, in every state the change touches. Mobile (macOS): the current standard phone and the smallest one the app supports, picked from `xcrun simctl list devices available`. Web: 390×844 and 1440×900. Read every image you cite.
-7. Build `.scratch/<feature>/compare.html`: a two-column grid (reference | ours), one row per state, and open it with `open`. In the user's own app, compare and fix in the rounds `app-must-haves` describes, with no cap, until its bar is met; a limit it names (money, usage, time, a stop the user set) also ends the run, reported as "not at the bar yet". Then show it. Anywhere else, compare and fix for at most 2 rounds, then stop and show it.
+7. Build `.scratch/<feature>/compare.html`: a two-column grid (reference | ours), one row per state, and open it with `open`. In the user's own app, compare and fix in the rounds `app-must-haves` describes, with no cap, until its bar is met or the user says to ship, which switches to its shipping conditions; a limit it names (money, usage, time, a stop the user set) also ends the run, reported as "not at the bar yet". Then show it. Anywhere else, compare and fix for at most 2 rounds, then stop and show it.
    - Optional second opinion: a fresh-context subagent reads the page and reports only the differences that break a line of the decision list.
 8. Before you call it done, show the user the compare page and the 1–3 differences that remain. The taste verdict is theirs.

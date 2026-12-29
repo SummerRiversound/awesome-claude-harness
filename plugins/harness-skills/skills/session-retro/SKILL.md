@@ -1,6 +1,6 @@
 ---
 name: session-retro
-description: One-turn retrospective on the current session, run on its own right after a PR is flipped to ready and right before a handoff document is written. Proposes changes to the agent's environment (navigation pointers, automated checks, reviewer standards, steering-file bloat, tool economy, information access), never to the code, and appends them to ~/.claude/retro/ so compaction cannot lose them. Also on request ("레트로", "retro this session").
+description: One-turn retrospective on the current session, run on its own right after a PR is flipped to ready, right before a handoff document is written, and at the end of a session in which the user corrected the agent. Proposes changes to the agent's environment (navigation pointers, automated checks, reviewer standards, steering-file bloat, tool economy, information access), never to the code, and appends them to ~/.claude/retro/ so compaction cannot lose them. Also on request ("레트로", "retro this session").
 ---
 
 # Session retro
@@ -11,6 +11,7 @@ A model-invoked twin of the user-only `retro` skill in [mattpocock/skills](https
 
 - Right after `gh pr ready` (ready-review step 5).
 - Right before a handoff document is written.
+- At the end of a session in which the user corrected the agent, personal repos included.
 - On request.
 
 Once per trigger per session. A trivial session (no code change, no review finding, no friction) gets one line in chat and no file.
@@ -29,4 +30,5 @@ Keep the two-stage model in mind: implementation carries the most context pressu
 ## Output
 
 1. In chat, in Korean: at most five findings, severity first, one line each: `[분류] 무슨 일이 있었나 → 제안 (하네스 / 레포 PR / 팀 결정)`. Nothing to report → one line, no file.
-2. Append the same list under a `## <YYYY-MM-DD> <one-line session gist>` heading to `~/.claude/retro/<repo>.md`, newest section first; `<repo>` is the git repo's directory name, `harness` for work in ~/.claude. Create the directory and file as needed. The file is the backlog the user reads later; never mark anything there as adopted on your own.
+2. Before appending, search the file for the same friction: add the date to that entry instead of writing a new one. Report first, above the other findings, any repeat of a change the user already adopted: that change did not work.
+3. Append the rest of the list under a `## <YYYY-MM-DD> <one-line session gist>` heading to `~/.claude/retro/<repo>.md`, newest section first; `<repo>` is the git repo's directory name, `harness` for work in ~/.claude. Create the directory and file as needed. The file is the backlog the user reads later; never mark anything there as adopted on your own.
