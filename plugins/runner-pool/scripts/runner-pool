@@ -677,6 +677,23 @@ def wait_steps(child, waits):
                 return None
 
 
+def stop_leftovers(child):
+    """Stops what is left in a child's process group: SIGTERM, then SIGKILL for what outlasts it. A step's wrapper
+    in it takes up to 4 s to stop its own run, which has a group of its own."""
+    for sig, wait in ((signal.SIGTERM, 8), (signal.SIGKILL, 1)):
+        end = time.time() + wait
+        while True:
+            child.poll()  # reaped, so that it does not count as left
+            try:
+                os.killpg(child.pid, sig)
+            except (ProcessLookupError, PermissionError):  # macOS answers EPERM for a group of ended processes
+                return
+            sig = 0
+            if time.time() >= end:
+                break
+            time.sleep(0.05)
+
+
 def run_steps(label):
     """Runs the script without tokens, its STEP_TOOLS calls going through this wrapper one by one."""
     d = step_dir()
@@ -700,14 +717,8 @@ def run_steps(label):
     code = wait_steps(child, waits) if waits else child.wait()
     if code is None:
         say_stopped()
-        for sig, grace in ((signal.SIGTERM, 8), (signal.SIGKILL, 1)):  # a step's wrapper takes up to 4 s to stop its own run
-            try:
-                os.killpg(child.pid, sig)
-                child.wait(timeout=grace)
-            except (ProcessLookupError, PermissionError, subprocess.TimeoutExpired):
-                pass
-        sys.exit(124)
-    sys.exit(128 - code if code < 0 else code)
+    stop_leftovers(child)  # on a normal end too: a server or a check the script left running with `&`
+    sys.exit(124 if code is None else 128 - code if code < 0 else code)
 
 
 def without_stand_ins():
@@ -1879,6 +1890,7 @@ def remote_exec(plan, fd, node, slot, label, t0):
             say_stopped()
             stop()
             code = 124
+        stop_leftovers(child)  # a light step beside the check may have left something running with `&`
         log_run(start=time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t0)), host=host, tokens=0,
                 waited=round(t1 - t0, 1), ran=round(time.time() - t1, 1), code=code, cmd=label[:160],
                 cwd=os.path.basename(os.getcwd()), note=None)

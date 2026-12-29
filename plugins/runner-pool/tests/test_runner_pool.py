@@ -1285,6 +1285,15 @@ class RemoteTest(unittest.TestCase):
         self.assertIn("running on node", p.stderr)
         self.assertIn("failed", p.stdout)
 
+    def test_a_step_left_in_the_background_beside_a_check_on_the_node_is_stopped_when_the_check_ends(self):
+        self.add_uv_lock()
+        pid = os.path.join(self.tmp, "pid")
+        p, _ = self.run_here(f"sleep 47 >/dev/null 2>&1 & echo $! > {pid}; .venv/bin/python -m pytest -q tests/unit > out.txt 2>&1")
+        self.assertIn("running on node", p.stderr)
+        self.assertEqual(p.returncode, 3, p.stderr)
+        with open(pid) as f:
+            self.assertNotEqual(subprocess.run(["kill", "-0", f.read().strip()], capture_output=True).returncode, 0)
+
     def test_a_chain_with_a_second_heavy_step_or_a_cd_stays_here(self):
         for cmd in ("npm run lint > out.txt 2>&1; npm run type-check >> out.txt 2>&1",
                     "cd . && npm run type-check > out.txt 2>&1",
@@ -1709,6 +1718,33 @@ class ScriptStepsTest(unittest.TestCase):
         self.assertLess(time.time() - t0, 30)
         self.assertTrue(os.path.exists(os.path.join(self.dir, "vitest.txt")))
         self.assertTrue(try_hold(os.path.join(self.tokens, "tok0.lock")))  # the step gave its tokens back
+
+    def left_running(self, name="pid"):
+        with open(os.path.join(self.dir, name)) as f:
+            return subprocess.run(["kill", "-0", f.read().strip()], capture_output=True).returncode == 0
+
+    def test_a_script_that_ends_leaves_nothing_it_started_in_the_background(self):
+        self.script("sleep 47 & echo $! > pid\nvitest run\n")
+        p = subprocess.run([RUN, "bash s.sh"], cwd=self.dir, env=self.env, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=30)
+        self.assertEqual(p.returncode, 4)  # the script's own exit code
+        self.assertFalse(self.left_running())
+
+    def test_a_script_that_ends_leaves_no_background_process_that_ignores_the_first_signal(self):
+        self.script("(trap '' TERM; echo $BASHPID > pid; while :; do sleep 1; done) &\nsleep 1\nvitest run\n")
+        p = subprocess.run([RUN, "bash s.sh"], cwd=self.dir, env=self.env, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(p.returncode, 4)
+        self.assertFalse(self.left_running())
+
+    def test_a_script_that_ends_stops_the_check_it_left_in_the_background_and_frees_its_tokens(self):
+        make_hook(os.path.join(self.bin, "vitest"), "#!/bin/sh\necho $$ > pid\nexec sleep 47\n")
+        self.script("vitest run &\nwhile [ ! -s pid ]; do sleep 0.1; done\n")
+        p = subprocess.run([RUN, "bash s.sh"], cwd=self.dir, env=self.env, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(p.returncode, 0)
+        self.assertFalse(self.left_running())
+        self.assertTrue(try_hold(os.path.join(self.tokens, "tok0.lock")))
 
     def test_a_scripts_limit_stands_still_while_a_step_waits_for_tokens(self):
         self.script("vitest run\n")
