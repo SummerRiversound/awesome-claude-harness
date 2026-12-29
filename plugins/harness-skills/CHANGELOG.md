@@ -8,6 +8,7 @@ entry here. Versions before 1.10.2 are in the git history.
 - app-must-haves has six rules: the purpose is clear at a glance (fresh reviewers name it from the
   first screen alone), and nothing the viewer does not need is said. A new list,
   `references/screens.md`, covers settings, about, credits, copy and buttons on every screen.
+- app-must-haves starts by checking whose repo it is, and stops there in a team, company or client repo.
 - app-must-haves separates building from shipping. While you build, the look is still ranked and
   redone without a cap, against products fixed before the first round. Once you say to ship, five
   conditions decide instead of another ranking. An AI ranking never replaces your own look.

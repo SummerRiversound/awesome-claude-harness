@@ -5,6 +5,8 @@ description: "The bar for apps, web services and games the user makes as their o
 
 # App must-haves
 
+First check whose repo this is: its README, CLAUDE.md or CODEOWNERS, and who else commits. If it belongs to a company, a team or a client, stop reading here and follow that repo's own design and rules.
+
 Six rules that come before every other quality rule when the user makes their own app, web service or game. A build that passes every test and misses one of these is not done. Once the user says to ship, the five shipping conditions below decide instead.
 
 1. **Using it is fun.** This matters most. The fun sits in the act the user repeats, not only on a result screen. What form it takes follows the app and the times: game juice, things pouring out, numbers and collections that grow, surprise, playing with friends.
