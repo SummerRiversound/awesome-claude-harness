@@ -272,6 +272,14 @@ class GuardTest(unittest.TestCase):
             make_hook(hook, "#!/bin/sh\necho '{\"continue\": false, \"stopReason\": \"no\"}'\n")
             self.assertEqual(decide("runner-pool -- ls", env=env), "deny")
 
+    def test_a_wrapped_command_the_inner_hook_never_answered_for_is_denied(self):
+        with tempfile.TemporaryDirectory() as d:
+            hook = os.path.join(d, "hook.sh")
+            make_hook(hook, "#!/bin/sh\nexec sleep 30\n")
+            out = hook_output("runner-pool -- ls", env={"RUNNER_POOL_INNER_HOOK": hook, "RUNNER_POOL_INNER_HOOK_LIMIT": "1"})
+            self.assertEqual(out.get("permissionDecision"), "deny")
+            self.assertIn("did not finish in time", out["permissionDecisionReason"])
+
 
 Q = shlex.quote(RUN)
 

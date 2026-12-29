@@ -85,6 +85,7 @@ That file is read on every run and every hook call, so a change there reaches se
 | `RUNNER_POOL_WAIT_MAX` | 1800 | Seconds a run waits in total (service lock and tokens) before it says who holds them; it keeps waiting in its place |
 | `RUNNER_POOL_SERVICE_PATTERN` | unset | Regex for commands that use one shared service stack (fixed container names or ports); they run one at a time |
 | `RUNNER_POOL_INNER_HOOK` | unset | Path of another Bash hook that should also check each command inside `runner-pool`; its deny or ask is passed on, its allow is not |
+| `RUNNER_POOL_INNER_HOOK_LIMIT` | 15 | Seconds that hook has for each wrapped command. No answer in time denies the call |
 | `RUNNER_POOL_SIZE` | guessed | `small` or `big` for one run, when the guess is wrong |
 
 Worker caps: vitest (`VITEST_MAX_WORKERS`, and the threads and forks caps for vitest 3 and older),
