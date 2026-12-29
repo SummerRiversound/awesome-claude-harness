@@ -54,6 +54,7 @@ hand_over("guard.py")
 load_settings()
 
 STARTED = time.time()
+INNER_HOOK_LIMIT = float(os.environ.get("RUNNER_POOL_INNER_HOOK_LIMIT") or 15)  # seconds for one wrapped command
 HERE = os.path.dirname(os.path.realpath(__file__))
 UV = (r"uv run(?: (?:--with|--with-requirements|--python|-p|--project|--directory|--package|--extra|--group|"
       r"--env-file)[ =]\S+| --?[\w-]+)*")
@@ -430,18 +431,22 @@ def decision(kind, reason):
 
 def run_inner_hook(hook, data, inner):
     """Other hooks only see the wrapper; let one of them check each wrapped command too.
-    Only its deny or ask is passed on: an allow for one wrapped command must not approve the whole call."""
+    Only its deny or ask is passed on: an allow for one wrapped command must not approve the whole call.
+    A command it did not answer for in time is denied: a guard that never ran must not count as a yes."""
     import subprocess
     argv = [hook] if os.access(hook, os.X_OK) else ["bash", hook]
-    deadline, ask = STARTED + 8, None  # stay inside the 10 s hook timeout in hooks.json
+    deadline, ask = STARTED + 50, None  # stay inside the 60 s hook timeout in hooks.json
+    late = f"{hook} did not finish in time, so this command was not checked. Run it again."
     for cmd, cwd in inner:
         left = deadline - time.time()
         if left <= 0:
-            break
+            return decision("deny", late)
         try:
             r = subprocess.run(argv, input=json.dumps(dict(data, cwd=cwd, tool_input={"command": cmd})),
-                               capture_output=True, text=True, timeout=min(4, left))
-        except (subprocess.TimeoutExpired, OSError):
+                               capture_output=True, text=True, timeout=min(INNER_HOOK_LIMIT, left))
+        except subprocess.TimeoutExpired:
+            return decision("deny", late)
+        except OSError:
             continue
         if r.returncode == 2:  # the documented blocking exit: stderr is the reason
             return decision("deny", r.stderr.strip() or "blocked")

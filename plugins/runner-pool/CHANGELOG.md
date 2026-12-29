@@ -5,6 +5,11 @@ change to a file the Claude Code plugin ships (hook, script, skill, manifest, RE
 adds an entry here. The Paseo panel under `paseo/` has its own version in `paseo/paseo-plugin.json`.
 Versions before 2.17.1 are in the git history.
 
+## 2.20.2 — 2026-12-29
+- A wrapped command that the hook in `RUNNER_POOL_INNER_HOOK` did not answer for in time is denied, with a message to
+  run it again. It went through unchecked, so a guard slowed down by a busy machine or a hung `git` protected nothing.
+  The hook has 15 seconds for each wrapped command instead of 4 (`RUNNER_POOL_INNER_HOOK_LIMIT`).
+
 ## 2.20.1 — 2026-12-28
 - `ffmpeg` that only joins or converts single pictures into one (`-i a.png -i b.png ... out.jpg`) starts at once. It
   counted as an encode, and a session sat for half an hour behind whole suites for a one-second call. Reading a video,
