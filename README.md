@@ -1,6 +1,12 @@
 # awesome-claude-harness
 
-**One place to install a working Claude Code setup.** These are the skills and rules I use every day, with everything private or company-specific taken out: many sessions that share the CPU instead of freezing the computer (runner-pool), your GitHub reviews in a drawer beside the prompt (Review Inbox), a review gate before a PR goes ready, a retrospective that improves the setup over time, references before building a new look, goal trees for big jobs, and reports a person can read on the first pass.
+**One place to install a working Claude Code setup**, the skills and rules I use every day:
+
+- Run many sessions without freezing your computer ([runner-pool](./plugins/runner-pool))
+- See your GitHub reviews beside the prompt ([Review Inbox](https://github.com/SummerRiversound/review-inbox))
+- Three reviews before a PR goes ready, and a retrospective that improves the setup over time
+- References before building a new look, goal trees for big jobs
+- Reports a person can read on the first pass
 
 ![license](https://img.shields.io/badge/license-MIT-555) ![works with](https://img.shields.io/badge/works%20with-Claude%20Code-2f8f5b)
 
@@ -19,7 +25,7 @@ It asks which pieces you want, installs them, and sets up the starter rules. Age
 | Plugin | What it does |
 |---|---|
 | [`harness-skills`](./plugins/harness-skills) | **app-must-haves**: the bar for apps, web services and games you make yourself: fun first, a look redone until it holds up beside the best, a purpose clear at a glance, and a start from the best that already exists. **ready-review**: three reviews in parallel (defects on Opus, or Codex when you opt in; standards; spec) before a draft PR goes ready, then one agent fixes what it cannot refute and the fixes are reviewed again. **session-retro**: a one-turn retrospective that proposes changes to your setup, not your code. **show-first**: gathers references and shows you options before building a screen, icon or other look you judge by eye. **design-check**: a checklist distilled from repeated review findings (dependency direction, docs moving with code, tests that claim only real guarantees), run before coding and before a PR. |
-| [`runner-pool`](./plugins/runner-pool) | Run many sessions at once without freezing the computer, and put your other machines to work: tests, type checks and builds queue for one pool of CPU tokens here and for slots on machines you attach over ssh (`runner-pool --add-node <host>`); worker counts follow the share, leftover test workers are stopped. |
+| [`runner-pool`](./plugins/runner-pool) | Run many sessions at once without freezing the computer, and put your other machines to work: tests, type checks and builds queue for one pool of CPU tokens here and for slots on machines you attach over ssh (`runner-pool --add-node <host>`); worker counts follow the share, leftover test workers are stopped. In [Paseo](https://paseo.sh), see the queue and who is using the CPU with [Runner Pool](https://paseo.sh/plugins/summerriversound/runner-pool). |
 | [`goal-tree`](https://github.com/SummerRiversound/goal-tree) | Before a big job, builds the goal tree with you: top goal, sub-goals, ordered milestones you can check. |
 | [`human-readable-reports`](https://github.com/SummerRiversound/human-readable-reports) | Rules that make agent-written reports, PR bodies and docs readable on the first pass. |
 | [`review-inbox`](https://github.com/SummerRiversound/review-inbox) | A drawer with your GitHub work: PRs waiting for your review, your PRs and your issues. |
