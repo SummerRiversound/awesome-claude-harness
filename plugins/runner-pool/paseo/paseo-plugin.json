@@ -4,6 +4,7 @@
   "description": "Keep many Claude Code sessions from freezing your computer: see runner-pool's shared check slots, its queue and remote nodes, plus which agent is using the CPU, ports and Docker.",
   "icon": "assets/icon.png",
   "media": [
+    "assets/card.png",
     "assets/overview.png",
     "assets/demo.mp4",
     "assets/runs.png",
@@ -17,6 +18,7 @@
     "ko": {
       "description": "Claude Code 세션 여러 개가 컴퓨터를 멈추지 않게 합니다. runner-pool이 나눠 주는 검사 칸, 대기열, 원격 노드를 보고, 어느 에이전트가 CPU, 포트, Docker를 쓰는지도 확인합니다.",
       "media": [
+        "assets/card.png",
         "assets/overview.ko.png",
         "assets/demo.mp4",
         "assets/runs.ko.png",
@@ -33,6 +35,7 @@
     "zh-CN": {
       "description": "让多个 Claude Code 会话不再卡死电脑：查看 runner-pool 共享的检查槽位、队列和远程节点，以及哪个代理在使用 CPU、端口和 Docker。",
       "media": [
+        "assets/card.png",
         "assets/overview.zh-CN.png",
         "assets/demo.mp4",
         "assets/runs.zh-CN.png",
